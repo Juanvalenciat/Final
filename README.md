@@ -51,3 +51,7 @@ El proyecto utiliza Java 17, Android Gradle Plugin 8.7.3 y Gradle 8.9. La compil
 ## Importante sobre la reproducción
 
 La aplicación es un reproductor. La disponibilidad, calidad, audio, restricciones geográficas y estabilidad dependen de cada señal externa. Un canal puede estar fuera de línea, bloqueado por región, requerir cabeceras específicas o no incluir audio. La aplicación no puede garantizar que todos los enlaces externos funcionen ni añadir una pista de audio que la señal no transmita.
+
+
+## CHIMBA TV 2.3.11 – Panel lateral Premium Neón
+Ver `CAMBIOS-2.3.11-PANEL-NEON.md` para el alcance visual aprobado.

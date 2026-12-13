@@ -10,6 +10,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.text.TextWatcher;
@@ -124,8 +127,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, true);
-        window.setStatusBarColor(Color.rgb(7, 12, 22));
-        window.setNavigationBarColor(Color.rgb(5, 8, 15));
+        window.setStatusBarColor(Color.rgb(2, 3, 8));
+        window.setNavigationBarColor(Color.rgb(2, 3, 8));
 
         int uiMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
         tvMode = uiMode == Configuration.UI_MODE_TYPE_TELEVISION
@@ -215,9 +218,7 @@ public class MainActivity extends Activity {
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable appBackground = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(3, 8, 18), Color.rgb(7, 15, 29), Color.rgb(3, 7, 16)});
-        root.setBackground(appBackground);
+        root.setBackgroundColor(Color.rgb(2, 3, 8));
         setContentView(root);
 
         mainContent = new LinearLayout(this);
@@ -248,26 +249,39 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** TV/tablet layout: compact controls on the left and the channel grid on the right. */
+    /** TV/tablet layout: premium black sidebar with animated cyan/violet neon trim. */
     private void buildSidebarLayout() {
+        FrameLayout sidebarFrame = new FrameLayout(this);
+        sidebarFrame.setClipChildren(false);
+        sidebarFrame.setClipToPadding(false);
+        LinearLayout.LayoutParams sidebarFrameParams = new LinearLayout.LayoutParams(
+                dp(tvMode ? 226 : 174), LinearLayout.LayoutParams.MATCH_PARENT);
+        sidebarFrameParams.rightMargin = dp(1);
+        mainContent.addView(sidebarFrame, sidebarFrameParams);
+
         LinearLayout sidebar = new LinearLayout(this);
         sidebar.setOrientation(LinearLayout.VERTICAL);
-        sidebar.setPadding(dp(tvMode ? 9 : 7), dp(8), dp(tvMode ? 9 : 7), dp(8));
-        GradientDrawable sidebarBackground = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.rgb(10, 22, 38), Color.rgb(7, 14, 25)});
-        sidebarBackground.setCornerRadius(dp(14));
-        sidebarBackground.setStroke(dp(1), Color.argb(105, 41, 217, 242));
+        sidebar.setPadding(dp(tvMode ? 13 : 10), dp(10), dp(tvMode ? 13 : 10), dp(8));
+        GradientDrawable sidebarBackground = new GradientDrawable();
+        sidebarBackground.setColor(Color.rgb(2, 3, 8));
+        sidebarBackground.setCornerRadius(dp(23));
         sidebar.setBackground(sidebarBackground);
-        mainContent.addView(sidebar, new LinearLayout.LayoutParams(
-                dp(tvMode ? 206 : 166), LinearLayout.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams sidebarContentParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        sidebarFrame.addView(sidebar, sidebarContentParams);
+
+        NeonBorderView neonBorder = new NeonBorderView(this);
+        neonBorder.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sidebarFrame.addView(neonBorder, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         addSidebarBrand(sidebar);
         addSearchBar(sidebar);
 
         TextView categoryLabel = text("CATEGORÍAS", tvMode ? 11 : 10,
-                Color.rgb(119, 151, 183), true);
-        categoryLabel.setPadding(dp(5), dp(9), 0, dp(5));
+                Color.rgb(80, 229, 255), true);
+        categoryLabel.setShadowLayer(dp(5), 0f, 0f, Color.argb(150, 0, 190, 255));
+        categoryLabel.setPadding(dp(7), dp(9), 0, dp(6));
         sidebar.addView(categoryLabel);
 
         ScrollView navScroll = new ScrollView(this);
@@ -284,17 +298,45 @@ public class MainActivity extends Activity {
 
         for (int i = 0; i < sections.length; i++) {
             final String section = sections[i];
-            TextView item = text(sectionIcons[i] + "   " + section,
-                    tvMode ? 13 : 12, Color.WHITE, true);
-            item.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(11), 0, dp(7), 0);
-            item.setSingleLine(true);
-            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            item.setBackgroundResource(R.drawable.chip_selector);
+            item.setBackgroundResource(R.drawable.sidebar_nav_selector);
             item.setSelected(section.equals(selectedSection));
             item.setFocusable(true);
             item.setFocusableInTouchMode(false);
             item.setClickable(true);
+            item.setContentDescription(section);
+
+            TextView icon = text(sectionIcons[i], tvMode ? 20 : 17,
+                    Color.rgb(226, 248, 255), true);
+            icon.setGravity(Gravity.CENTER);
+            icon.setShadowLayer(dp(5), 0f, 0f, Color.argb(190, 0, 208, 255));
+            icon.setFocusable(false);
+            item.addView(icon, new LinearLayout.LayoutParams(dp(tvMode ? 30 : 26),
+                    LinearLayout.LayoutParams.MATCH_PARENT));
+
+            TextView label = text(section, tvMode ? 14 : 12,
+                    Color.WHITE, true);
+            label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setShadowLayer(dp(3), 0f, 0f, Color.argb(65, 70, 165, 255));
+            label.setFocusable(false);
+            item.addView(label, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+            item.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus) {
+                    icon.setTextColor(Color.rgb(126, 249, 255));
+                    icon.setShadowLayer(dp(8), 0f, 0f, Color.rgb(0, 210, 255));
+                    label.setShadowLayer(dp(6), 0f, 0f, Color.argb(175, 180, 50, 255));
+                } else {
+                    icon.setTextColor(Color.rgb(226, 248, 255));
+                    icon.setShadowLayer(dp(5), 0f, 0f, Color.argb(190, 0, 208, 255));
+                    label.setShadowLayer(dp(3), 0f, 0f, Color.argb(65, 70, 165, 255));
+                }
+            });
             item.setOnClickListener(v -> selectSection(section));
             item.setOnKeyListener((v, keyCode, event) -> {
                 if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
@@ -305,13 +347,14 @@ public class MainActivity extends Activity {
                 return false;
             });
             LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 38 : 36));
-            itemParams.bottomMargin = dp(4);
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 39 : 36));
+            itemParams.bottomMargin = dp(6);
             navigationContainer.addView(item, itemParams);
             if (section.equals(selectedSection)) selectedNavigationItem = item;
         }
 
         TextView manage = actionButton("MIS LISTAS IPTV", "Administrar listas IPTV", this::showPlaylistManager);
+        styleSidebarAction(manage);
         manage.setTextSize(tvMode ? 12 : 11);
         manage.setOnKeyListener((v, keyCode, event) -> {
             if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
@@ -327,6 +370,7 @@ public class MainActivity extends Activity {
         sidebar.addView(manage, manageParams);
 
         TextView refresh = actionButton("↻  ACTUALIZAR", "Actualizar listas IPTV", this::loadPlaylists);
+        styleSidebarAction(refresh);
         refresh.setTextSize(tvMode ? 11 : 10);
         refresh.setOnKeyListener((v, keyCode, event) -> {
             if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
@@ -338,11 +382,20 @@ public class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 38 : 36));
-        refreshParams.topMargin = dp(5);
+        refreshParams.topMargin = dp(6);
         sidebar.addView(refresh, refreshParams);
 
+        ColombiaWaveView flagWave = new ColombiaWaveView(this);
+        flagWave.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams flagParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 43 : 34));
+        flagParams.topMargin = dp(5);
+        sidebar.addView(flagWave, flagParams);
+
         View divider = new View(this);
-        divider.setBackgroundColor(Color.rgb(27, 52, 76));
+        GradientDrawable dividerGlow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(0, 225, 255), Color.rgb(116, 65, 255), Color.rgb(235, 43, 255)});
+        divider.setBackground(dividerGlow);
         LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
                 dp(1), LinearLayout.LayoutParams.MATCH_PARENT);
         dividerParams.leftMargin = dp(9);
@@ -351,40 +404,55 @@ public class MainActivity extends Activity {
 
         contentColumn = new LinearLayout(this);
         contentColumn.setOrientation(LinearLayout.VERTICAL);
+        contentColumn.setBackgroundColor(Color.TRANSPARENT);
         contentColumn.setPadding(dp(2), dp(2), dp(2), 0);
         mainContent.addView(contentColumn, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
     }
 
+    private void styleSidebarAction(TextView button) {
+        button.setBackgroundResource(R.drawable.sidebar_action_selector);
+        button.setTextColor(Color.rgb(112, 239, 255));
+        button.setShadowLayer(dp(5), 0f, 0f, Color.argb(150, 0, 190, 255));
+        button.setElevation(dp(2));
+    }
+
     private void addSidebarBrand(LinearLayout sidebar) {
-        LinearLayout brandRow = new LinearLayout(this);
-        brandRow.setOrientation(LinearLayout.HORIZONTAL);
-        brandRow.setGravity(Gravity.CENTER_VERTICAL);
-        sidebar.addView(brandRow, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 52 : 46)));
+        LinearLayout brandBlock = new LinearLayout(this);
+        brandBlock.setOrientation(LinearLayout.VERTICAL);
+        brandBlock.setGravity(Gravity.CENTER_HORIZONTAL);
+        brandBlock.setPadding(0, dp(1), 0, dp(3));
+        sidebar.addView(brandBlock, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 112 : 100)));
 
         ImageView brand = new ImageView(this);
-        brand.setImageResource(R.mipmap.ic_launcher);
-        brand.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        brand.setImageResource(R.drawable.chimba_tv_mark);
+        brand.setScaleType(ImageView.ScaleType.FIT_CENTER);
         brand.setFocusable(false);
-        brandRow.addView(brand, new LinearLayout.LayoutParams(dp(tvMode ? 42 : 36),
-                dp(tvMode ? 42 : 36)));
+        brand.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        brandBlock.addView(brand, new LinearLayout.LayoutParams(dp(tvMode ? 76 : 64),
+                dp(tvMode ? 62 : 52)));
 
-        LinearLayout titleColumn = new LinearLayout(this);
-        titleColumn.setOrientation(LinearLayout.VERTICAL);
-        titleColumn.setGravity(Gravity.CENTER_VERTICAL);
-        titleColumn.setPadding(dp(7), 0, 0, 0);
-        TextView brandTitle = text("CHIMBA TV", tvMode ? 17 : 15, Color.WHITE, true);
+        TextView brandTitle = new TextView(this);
+        SpannableString brandName = new SpannableString("CHIMBA TV");
+        brandName.setSpan(new ForegroundColorSpan(Color.WHITE), 0, 6, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        brandName.setSpan(new ForegroundColorSpan(Color.rgb(0, 229, 255)), 7, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        brandTitle.setText(brandName);
+        brandTitle.setTextSize(tvMode ? 22 : 18);
         brandTitle.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC));
-        brandTitle.setLetterSpacing(0.035f);
-        brandTitle.setShadowLayer(dp(8), 0f, 0f, Color.rgb(25, 190, 255));
-        titleColumn.addView(brandTitle);
+        brandTitle.setLetterSpacing(0.025f);
+        brandTitle.setGravity(Gravity.CENTER);
+        brandTitle.setSingleLine(true);
+        brandTitle.setShadowLayer(dp(8), 0f, 0f, Color.rgb(0, 195, 255));
+        brandBlock.addView(brandTitle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 29 : 24)));
+
         TextView brandSubtitle = text("EL STREAMING DE COLOMBIA", tvMode ? 7 : 6,
-                Color.rgb(55, 224, 245), true);
-        brandSubtitle.setShadowLayer(dp(4), 0f, 0f, Color.argb(150, 35, 190, 255));
-        titleColumn.addView(brandSubtitle);
-        brandRow.addView(titleColumn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+                Color.rgb(91, 229, 255), true);
+        brandSubtitle.setGravity(Gravity.CENTER);
+        brandSubtitle.setShadowLayer(dp(4), 0f, 0f, Color.argb(155, 0, 180, 255));
+        brandBlock.addView(brandSubtitle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(11)));
     }
 
     private void addPhoneHeader() {
@@ -449,7 +517,7 @@ public class MainActivity extends Activity {
         hero.setFocusable(false);
         hero.setFocusableInTouchMode(false);
         GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(12, 30, 48), Color.rgb(5, 9, 17)});
+                new int[]{Color.rgb(2, 3, 8), Color.rgb(2, 3, 8)});
         background.setCornerRadius(dp(16));
         background.setStroke(dp(1), Color.argb(190, 41, 217, 242));
         hero.setBackground(background);
@@ -630,6 +698,7 @@ public class MainActivity extends Activity {
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchRow.setPadding(dp(13), 0, dp(13), 0);
         searchRow.setBackgroundResource(R.drawable.bg_search);
+        searchRow.setElevation(dp(3));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(sideLayout ? (tvMode ? 44 : 40) : (tvMode ? 54 : 46)));
         params.topMargin = dp(sideLayout ? 7 : 3);
