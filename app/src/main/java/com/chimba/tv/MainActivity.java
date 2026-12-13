@@ -397,7 +397,6 @@ public class MainActivity extends Activity {
         else if (wideLayout) columns = availableWidthDp >= 980 ? 4 : 3;
         else columns = 1;
         channelGrid.setNumColumns(columns);
-        channelGrid.setItemsCanFocus(true);
         channelGrid.setFocusable(true);
         channelGrid.setFocusableInTouchMode(false);
         channelGrid.setSmoothScrollbarEnabled(true);
