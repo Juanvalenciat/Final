@@ -15,6 +15,7 @@ import android.view.KeyEvent;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewParent;
 import android.view.Window;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -96,6 +97,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout root;
     private LinearLayout mainContent;
+    private LinearLayout contentColumn;
     private LinearLayout navigationContainer;
     private View selectedNavigationItem;
     private GridView channelGrid;
@@ -109,6 +111,7 @@ public class MainActivity extends Activity {
 
     private boolean tvMode;
     private boolean wideLayout;
+    private boolean sideLayout;
     private boolean loading;
     private boolean reloadRequested;
     private boolean heroCollapsed;
@@ -204,34 +207,172 @@ public class MainActivity extends Activity {
 
     private void buildInterface() {
         wideLayout = tvMode || getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        sideLayout = tvMode || getResources().getConfiguration().smallestScreenWidthDp >= 600;
         heroBanner = null;
+        selectedNavigationItem = null;
+
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(5, 9, 17));
         setContentView(root);
 
         mainContent = new LinearLayout(this);
-        mainContent.setOrientation(LinearLayout.VERTICAL);
-        mainContent.setPadding(dp(wideLayout ? 18 : 14), dp(wideLayout ? 8 : 8),
-                dp(wideLayout ? 18 : 14), dp(6));
+        mainContent.setOrientation(sideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        mainContent.setPadding(dp(sideLayout ? 10 : 14), dp(8),
+                dp(sideLayout ? 10 : 14), dp(6));
         root.addView(mainContent, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
 
-        if (tvMode) {
-            // On televisions the Colombian banner replaces the old left sidebar/header.
-            addHeroBanner();
+        if (sideLayout) {
+            buildSidebarLayout();
+            addSectionHeading();
+            addContentArea();
+            if (selectedNavigationItem != null) {
+                selectedNavigationItem.post(() -> selectedNavigationItem.requestFocus());
+            }
         } else {
+            contentColumn = mainContent;
             if (wideLayout) addWideToolbar();
             else addPhoneHeader();
             if (SECTION_HOME.equals(selectedSection)) addHeroBanner();
+            addSearchBar(mainContent);
+            if (wideLayout) addWideNavigation();
+            else addPhoneNavigation();
+            addSectionHeading();
+            addContentArea();
+        }
+    }
+
+    /** TV/tablet layout: compact controls on the left and the channel grid on the right. */
+    private void buildSidebarLayout() {
+        LinearLayout sidebar = new LinearLayout(this);
+        sidebar.setOrientation(LinearLayout.VERTICAL);
+        sidebar.setPadding(dp(tvMode ? 9 : 7), dp(8), dp(tvMode ? 9 : 7), dp(8));
+        GradientDrawable sidebarBackground = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(10, 22, 38), Color.rgb(7, 14, 25)});
+        sidebarBackground.setCornerRadius(dp(14));
+        sidebar.setBackground(sidebarBackground);
+        mainContent.addView(sidebar, new LinearLayout.LayoutParams(
+                dp(tvMode ? 206 : 166), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        addSidebarBrand(sidebar);
+        addSearchBar(sidebar);
+
+        TextView categoryLabel = text("CATEGORÍAS", tvMode ? 11 : 10,
+                Color.rgb(119, 151, 183), true);
+        categoryLabel.setPadding(dp(5), dp(9), 0, dp(5));
+        sidebar.addView(categoryLabel);
+
+        ScrollView navScroll = new ScrollView(this);
+        navScroll.setFillViewport(false);
+        navScroll.setVerticalScrollBarEnabled(false);
+        navScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sidebar.addView(navScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        navigationContainer = new LinearLayout(this);
+        navigationContainer.setOrientation(LinearLayout.VERTICAL);
+        navScroll.addView(navigationContainer, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+
+        for (int i = 0; i < sections.length; i++) {
+            final String section = sections[i];
+            TextView item = text(sectionIcons[i] + "   " + section,
+                    tvMode ? 13 : 12, Color.WHITE, true);
+            item.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+            item.setPadding(dp(11), 0, dp(7), 0);
+            item.setSingleLine(true);
+            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            item.setBackgroundResource(R.drawable.chip_selector);
+            item.setSelected(section.equals(selectedSection));
+            item.setFocusable(true);
+            item.setFocusableInTouchMode(false);
+            item.setClickable(true);
+            item.setOnClickListener(v -> selectSection(section));
+            item.setOnKeyListener((v, keyCode, event) -> {
+                if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
+                        && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    focusChannelGrid();
+                    return true;
+                }
+                return false;
+            });
+            LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 38 : 36));
+            itemParams.bottomMargin = dp(4);
+            navigationContainer.addView(item, itemParams);
+            if (section.equals(selectedSection)) selectedNavigationItem = item;
         }
 
-        addSearchBar();
-        if (wideLayout) addWideNavigation();
-        else addPhoneNavigation();
-        addSectionHeading();
-        addContentArea();
-        if (tvMode && selectedNavigationItem != null) selectedNavigationItem.requestFocus();
+        TextView manage = actionButton("MIS LISTAS IPTV", "Administrar listas IPTV", this::showPlaylistManager);
+        manage.setTextSize(tvMode ? 12 : 11);
+        manage.setOnKeyListener((v, keyCode, event) -> {
+            if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
+                    && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                focusChannelGrid();
+                return true;
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams manageParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 42 : 38));
+        manageParams.topMargin = dp(8);
+        sidebar.addView(manage, manageParams);
+
+        TextView refresh = actionButton("↻  ACTUALIZAR", "Actualizar listas IPTV", this::loadPlaylists);
+        refresh.setTextSize(tvMode ? 11 : 10);
+        refresh.setOnKeyListener((v, keyCode, event) -> {
+            if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
+                    && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                focusChannelGrid();
+                return true;
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 38 : 36));
+        refreshParams.topMargin = dp(5);
+        sidebar.addView(refresh, refreshParams);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.rgb(27, 52, 76));
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                dp(1), LinearLayout.LayoutParams.MATCH_PARENT);
+        dividerParams.leftMargin = dp(9);
+        dividerParams.rightMargin = dp(9);
+        mainContent.addView(divider, dividerParams);
+
+        contentColumn = new LinearLayout(this);
+        contentColumn.setOrientation(LinearLayout.VERTICAL);
+        contentColumn.setPadding(dp(2), dp(2), dp(2), 0);
+        mainContent.addView(contentColumn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+    }
+
+    private void addSidebarBrand(LinearLayout sidebar) {
+        LinearLayout brandRow = new LinearLayout(this);
+        brandRow.setOrientation(LinearLayout.HORIZONTAL);
+        brandRow.setGravity(Gravity.CENTER_VERTICAL);
+        sidebar.addView(brandRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 52 : 46)));
+
+        ImageView brand = new ImageView(this);
+        brand.setImageResource(R.mipmap.ic_launcher);
+        brand.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        brand.setFocusable(false);
+        brandRow.addView(brand, new LinearLayout.LayoutParams(dp(tvMode ? 42 : 36),
+                dp(tvMode ? 42 : 36)));
+
+        LinearLayout titleColumn = new LinearLayout(this);
+        titleColumn.setOrientation(LinearLayout.VERTICAL);
+        titleColumn.setGravity(Gravity.CENTER_VERTICAL);
+        titleColumn.setPadding(dp(7), 0, 0, 0);
+        titleColumn.addView(text("CHIMBA TV", tvMode ? 15 : 13, Color.WHITE, true));
+        titleColumn.addView(text("EL STREAMING DE COLOMBIA", tvMode ? 7 : 6,
+                Color.rgb(41, 217, 194), true));
+        brandRow.addView(titleColumn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f));
     }
 
     private void addPhoneHeader() {
@@ -360,37 +501,112 @@ public class MainActivity extends Activity {
     private void focusChannelGrid() {
         if (channelGrid == null) return;
         collapseHeroBanner();
-        if (adapter != null && adapter.getCount() > 0) {
+        if (adapter != null && adapter.getCount() > 0
+                && channelGrid.getSelectedItemPosition() < 0) {
             channelGrid.setSelection(0);
         }
         channelGrid.post(() -> {
             if (channelGrid == null) return;
+            int position = channelGrid.getSelectedItemPosition();
+            if (position < 0) position = 0;
             channelGrid.requestFocus();
-            View firstCard = channelGrid.getChildAt(0);
-            if (firstCard != null) firstCard.requestFocus();
+            focusGridPosition(position);
         });
     }
 
-    private void addSearchBar() {
+    private void focusGridPosition(int position) {
+        if (channelGrid == null || adapter == null || position < 0 || position >= adapter.getCount()) return;
+        channelGrid.setSelection(position);
+        channelGrid.post(() -> {
+            if (channelGrid == null) return;
+            int childIndex = position - channelGrid.getFirstVisiblePosition();
+            if (childIndex >= 0 && childIndex < channelGrid.getChildCount()) {
+                View item = channelGrid.getChildAt(childIndex);
+                if (item != null) item.requestFocus();
+            }
+        });
+    }
+
+    private int getFocusedGridPosition() {
+        if (channelGrid == null) return GridView.INVALID_POSITION;
+        View focused = getCurrentFocus();
+        View item = focused;
+        while (item != null && item.getParent() != channelGrid) {
+            ViewParent parent = item.getParent();
+            item = parent instanceof View ? (View) parent : null;
+        }
+        if (item != null) return channelGrid.getPositionForView(item);
+        return channelGrid.getSelectedItemPosition();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN && channelGrid != null
+                && adapter != null && adapter.getCount() > 0) {
+            View focused = getCurrentFocus();
+            if (isInsideChannelGrid(focused)) {
+                int position = getFocusedGridPosition();
+                if (position < 0) position = Math.max(0, channelGrid.getSelectedItemPosition());
+                int columns = Math.max(1, channelGrid.getNumColumns());
+                int next = -1;
+                switch (event.getKeyCode()) {
+                    case KeyEvent.KEYCODE_DPAD_DOWN:
+                        next = position + columns;
+                        if (next < adapter.getCount()) focusGridPosition(next);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_UP:
+                        next = position - columns;
+                        if (next >= 0) focusGridPosition(next);
+                        else if (selectedNavigationItem != null) selectedNavigationItem.requestFocus();
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT:
+                        if (position % columns < columns - 1 && position + 1 < adapter.getCount()) {
+                            focusGridPosition(position + 1);
+                        }
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                        if (position % columns == 0) {
+                            if (selectedNavigationItem != null) selectedNavigationItem.requestFocus();
+                        } else {
+                            focusGridPosition(position - 1);
+                        }
+                        return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private boolean isInsideChannelGrid(View view) {
+        View current = view;
+        while (current != null) {
+            if (current == channelGrid) return true;
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
+    private void addSearchBar(LinearLayout parent) {
         LinearLayout searchRow = new LinearLayout(this);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchRow.setPadding(dp(13), 0, dp(13), 0);
         searchRow.setBackgroundResource(R.drawable.bg_search);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 54 : 46));
-        params.topMargin = dp(3);
-        params.bottomMargin = dp(6);
-        mainContent.addView(searchRow, params);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(sideLayout ? (tvMode ? 44 : 40) : (tvMode ? 54 : 46)));
+        params.topMargin = dp(sideLayout ? 7 : 3);
+        params.bottomMargin = dp(sideLayout ? 5 : 6);
+        parent.addView(searchRow, params);
 
-        TextView icon = text("⌕", tvMode ? 26 : 23, Color.rgb(41, 217, 194), true);
+        TextView icon = text("⌕", sideLayout ? 21 : (tvMode ? 26 : 23), Color.rgb(41, 217, 194), true);
         searchRow.addView(icon);
         searchInput = new EditText(this);
         searchInput.setSingleLine(true);
         searchInput.setTextColor(Color.WHITE);
         searchInput.setHintTextColor(Color.rgb(126, 143, 168));
         searchInput.setHint("Buscar canal, equipo o categoría...");
-        searchInput.setTextSize(tvMode ? 17 : 14);
+        searchInput.setTextSize(sideLayout ? 12 : (tvMode ? 17 : 14));
         searchInput.setPadding(dp(9), 0, dp(4), 0);
         searchInput.setBackgroundColor(Color.TRANSPARENT);
         searchInput.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -541,7 +757,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 42 : 34));
         rowParams.topMargin = dp(1);
-        mainContent.addView(row, rowParams);
+        (contentColumn != null ? contentColumn : mainContent).addView(row, rowParams);
 
         String heading = SECTION_HOME.equals(selectedSection) ? "CANALES EN VIVO" : selectedSection.toUpperCase(Locale.ROOT);
         TextView headingView = text(heading, tvMode ? 21 : 15, Color.WHITE, true);
@@ -568,31 +784,27 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(2));
         lineParams.topMargin = dp(2);
         lineParams.bottomMargin = dp(7);
-        mainContent.addView(underline, lineParams);
+        (contentColumn != null ? contentColumn : mainContent).addView(underline, lineParams);
     }
 
     private void addContentArea() {
         contentFrame = new FrameLayout(this);
-        mainContent.addView(contentFrame, new LinearLayout.LayoutParams(
+        (contentColumn != null ? contentColumn : mainContent).addView(contentFrame, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         channelGrid = new GridView(this);
         channelGrid.setSelector(android.R.color.transparent);
         channelGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        channelGrid.setHorizontalSpacing(dp(tvMode ? 14 : 9));
-        channelGrid.setVerticalSpacing(dp(tvMode ? 14 : 9));
-        channelGrid.setPadding(dp(tvMode ? 3 : 0), dp(4), dp(tvMode ? 3 : 0), dp(10));
+        channelGrid.setHorizontalSpacing(dp(tvMode ? 8 : 7));
+        channelGrid.setVerticalSpacing(dp(tvMode ? 8 : 7));
+        channelGrid.setPadding(dp(tvMode ? 2 : 0), dp(3), dp(tvMode ? 2 : 0), dp(7));
         channelGrid.setClipToPadding(false);
-        int widthDp = (int) (getResources().getDisplayMetrics().widthPixels /
-                getResources().getDisplayMetrics().density);
-        int availableWidthDp = widthDp - (wideLayout ? 40 : 28);
-        int columns;
-        if (tvMode) columns = availableWidthDp >= 1120 ? 5 : (availableWidthDp >= 880 ? 4 : 3);
-        else if (wideLayout) columns = availableWidthDp >= 980 ? 4 : 3;
-        else columns = 1;
-        channelGrid.setNumColumns(columns);
+        int initialColumns = tvMode ? 6 : (sideLayout ? 4 : (wideLayout ? 3 : 2));
+        channelGrid.setNumColumns(initialColumns);
+        channelGrid.setColumnWidth(dp(tvMode ? 124 : (sideLayout ? 128 : (wideLayout ? 104 : 154))));
         channelGrid.setFocusable(true);
         channelGrid.setFocusableInTouchMode(false);
+        channelGrid.setItemsCanFocus(true);
         channelGrid.setSmoothScrollbarEnabled(true);
         channelGrid.setVerticalScrollBarEnabled(true);
         channelGrid.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
@@ -631,8 +843,24 @@ public class MainActivity extends Activity {
         contentFrame.addView(emptyText, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         channelGrid.setEmptyView(emptyText);
+        channelGrid.post(this::updateGridColumns);
 
         filterChannels();
+    }
+
+    private void updateGridColumns() {
+        if (channelGrid == null || channelGrid.getWidth() <= 0) return;
+        int availableWidth = channelGrid.getWidth()
+                - channelGrid.getPaddingLeft() - channelGrid.getPaddingRight();
+        int spacing = channelGrid.getHorizontalSpacing();
+        int minimumColumns = tvMode ? 6 : (sideLayout ? 4 : (wideLayout ? 3 : 2));
+        int preferredCellWidth = dp(tvMode ? 124 : (sideLayout ? 128 : (wideLayout ? 104 : 154)));
+        int fitColumns = (availableWidth + spacing) / Math.max(1, preferredCellWidth + spacing);
+        int columns = Math.max(minimumColumns, fitColumns);
+        int cellWidth = Math.max(1, (availableWidth - spacing * (columns - 1)) / columns);
+        if (channelGrid.getNumColumns() != columns) channelGrid.setNumColumns(columns);
+        channelGrid.setColumnWidth(cellWidth);
+        channelGrid.requestLayout();
     }
 
     private void selectSection(String section) {

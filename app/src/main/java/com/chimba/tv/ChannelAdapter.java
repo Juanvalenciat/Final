@@ -115,19 +115,19 @@ public class ChannelAdapter extends BaseAdapter {
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        int padding = dp(tvMode ? 9 : 8);
+        int padding = dp(tvMode ? 4 : (wideLayout ? 5 : 6));
         card.setPadding(padding, padding, padding, padding);
         card.setBackgroundResource(R.drawable.row_selector);
         card.setFocusable(true);
         card.setFocusableInTouchMode(false);
         card.setClickable(true);
-        card.setMinimumHeight(dp(tvMode ? 150 : (wideLayout ? 132 : 116)));
+        card.setMinimumHeight(dp(tvMode ? 98 : (wideLayout ? 104 : 108)));
         card.setOnClickListener(v -> openChannel(holder.channel));
         holder.card = card;
 
         FrameLayout logoPanel = new FrameLayout(context);
         logoPanel.setBackground(logoBackground("CHIMBA"));
-        int logoHeight = tvMode ? 88 : (wideLayout ? 76 : 62);
+        int logoHeight = tvMode ? 52 : (wideLayout ? 58 : 58);
         LinearLayout.LayoutParams logoPanelParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(logoHeight));
         card.addView(logoPanel, logoPanelParams);
@@ -135,7 +135,7 @@ public class ChannelAdapter extends BaseAdapter {
 
         ImageView logoImage = new ImageView(context);
         logoImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logoImage.setPadding(dp(7), dp(6), dp(7), dp(6));
+        logoImage.setPadding(dp(3), dp(3), dp(3), dp(3));
         logoImage.setVisibility(View.GONE);
         logoImage.setFocusable(false);
         logoPanel.addView(logoImage, new FrameLayout.LayoutParams(
@@ -144,7 +144,7 @@ public class ChannelAdapter extends BaseAdapter {
 
         TextView initials = new TextView(context);
         initials.setTextColor(Color.WHITE);
-        initials.setTextSize(tvMode ? 27 : 21);
+        initials.setTextSize(tvMode ? 19 : 20);
         initials.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         initials.setGravity(Gravity.CENTER);
         initials.setFocusable(false);
@@ -153,7 +153,7 @@ public class ChannelAdapter extends BaseAdapter {
         holder.initials = initials;
 
         TextView favorite = new TextView(context);
-        favorite.setTextSize(tvMode ? 19 : 17);
+        favorite.setTextSize(tvMode ? 14 : 15);
         favorite.setGravity(Gravity.CENTER);
         favorite.setBackgroundResource(R.drawable.chip_selector);
         favorite.setFocusable(false); // D-pad focus stays on the whole channel card.
@@ -164,7 +164,7 @@ public class ChannelAdapter extends BaseAdapter {
                 favoriteListener.onFavoriteChanged(holder.channel);
             }
         });
-        FrameLayout.LayoutParams favoriteParams = new FrameLayout.LayoutParams(dp(34), dp(30),
+        FrameLayout.LayoutParams favoriteParams = new FrameLayout.LayoutParams(dp(tvMode ? 25 : 28), dp(tvMode ? 23 : 26),
                 Gravity.RIGHT | Gravity.TOP);
         favoriteParams.setMargins(0, dp(4), dp(4), 0);
         logoPanel.addView(favorite, favoriteParams);
@@ -172,26 +172,26 @@ public class ChannelAdapter extends BaseAdapter {
 
         TextView title = new TextView(context);
         title.setTextColor(Color.WHITE);
-        title.setTextSize(tvMode ? 15 : 13);
+        title.setTextSize(tvMode ? 11 : (wideLayout ? 11 : 12));
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
         title.setMaxLines(1);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleParams.topMargin = dp(8);
+        titleParams.topMargin = dp(tvMode ? 4 : 5);
         card.addView(title, titleParams);
         holder.title = title;
 
         TextView subtitle = new TextView(context);
         subtitle.setTextColor(Color.rgb(145, 169, 194));
-        subtitle.setTextSize(tvMode ? 10 : 9);
+        subtitle.setTextSize(tvMode ? 8 : 9);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setMaxLines(1);
         subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subtitleParams.topMargin = dp(3);
+        subtitleParams.topMargin = dp(1);
         card.addView(subtitle, subtitleParams);
         holder.subtitle = subtitle;
         return holder;
