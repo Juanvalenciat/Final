@@ -5,6 +5,8 @@ import android.graphics.Color;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.Toast;
@@ -16,6 +18,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -30,7 +33,10 @@ public class PlayerActivity extends Activity {
 
     private ExoPlayer player;
     private PlayerView playerView;
-    private boolean audioTrackChecked;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable audioTrackCheckRunnable;
+    private boolean audioWarningShown;
+    private boolean audioOverrideApplied;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,6 +89,7 @@ public class PlayerActivity extends Activity {
         player.setVolume(1.0f);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setPreferredAudioLanguage("es")
                 .build());
 
         player.addListener(new Player.Listener() {
@@ -102,15 +109,13 @@ public class PlayerActivity extends Activity {
             public void onPlaybackStateChanged(int playbackState) {
                 if (playbackState == Player.STATE_READY) {
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                    notifyIfAudioTrackIsMissing();
+                    handleAudioTracksChanged();
                 }
             }
 
             @Override
             public void onTracksChanged(Tracks tracks) {
-                if (player != null && player.getPlaybackState() == Player.STATE_READY) {
-                    notifyIfAudioTrackIsMissing();
-                }
+                handleAudioTracksChanged();
             }
         });
 
@@ -128,20 +133,109 @@ public class PlayerActivity extends Activity {
         playerView.requestFocus();
     }
 
-    private void notifyIfAudioTrackIsMissing() {
-        if (audioTrackChecked || player == null) return;
-        audioTrackChecked = true;
-        boolean hasAudioTrack = false;
+    /**
+     * Waits for the manifest/track list to settle before deciding that a channel has no audio.
+     * Some live HLS streams publish their audio groups after the first READY callback.
+     */
+    private void handleAudioTracksChanged() {
+        if (player == null || audioWarningShown) return;
+
+        if (hasSelectedAudioTrack()) {
+            cancelAudioTrackCheck();
+            return;
+        }
+
+        boolean selectionRequested = trySelectAvailableAudioTrack();
+        scheduleAudioTrackCheck(selectionRequested ? 3500L : 7000L);
+    }
+
+    private boolean hasSelectedAudioTrack() {
+        if (player == null) return false;
+
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
-            if (group.getType() == C.TRACK_TYPE_AUDIO && group.isSelected()) {
-                hasAudioTrack = true;
-                break;
+            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (group.isTrackSelected(i)) return true;
             }
         }
-        if (!hasAudioTrack) {
+        return false;
+    }
+
+    /**
+     * If ExoPlayer exposes a supported audio group but did not select it automatically,
+     * explicitly select a supported track. Spanish is preferred; otherwise use the first
+     * supported track supplied by the channel.
+     */
+    private boolean trySelectAvailableAudioTrack() {
+        if (player == null || audioOverrideApplied) return false;
+
+        Tracks.Group chosenGroup = null;
+        int chosenTrack = -1;
+        boolean chosenSpanish = false;
+
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+
+                String language = group.getTrackFormat(i).language;
+                boolean isSpanish = language != null
+                        && (language.equalsIgnoreCase("es")
+                        || language.toLowerCase(Locale.ROOT).startsWith("es-"));
+
+                if (chosenTrack < 0 || (isSpanish && !chosenSpanish)) {
+                    chosenGroup = group;
+                    chosenTrack = i;
+                    chosenSpanish = isSpanish;
+                }
+                if (chosenSpanish) break;
+            }
+            if (chosenSpanish) break;
+        }
+
+        if (chosenGroup == null || chosenTrack < 0) return false;
+
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .setOverrideForType(new TrackSelectionOverride(
+                        chosenGroup.getMediaTrackGroup(), chosenTrack))
+                .build());
+
+        audioOverrideApplied = true;
+        return true;
+    }
+
+    private void scheduleAudioTrackCheck(long delayMs) {
+        if (player == null || audioWarningShown) return;
+        cancelAudioTrackCheck();
+
+        audioTrackCheckRunnable = () -> {
+            if (player == null || audioWarningShown || isFinishing()) return;
+
+            if (hasSelectedAudioTrack()) return;
+
+            // One final attempt in case the audio group arrived after the video track.
+            if (!audioOverrideApplied && trySelectAvailableAudioTrack()) {
+                scheduleAudioTrackCheck(3500L);
+                return;
+            }
+
+            audioWarningShown = true;
             Toast.makeText(this,
-                    "No se detectó una pista de audio seleccionada para este canal. Prueba otro canal.",
+                    "Esta transmisión no ofrece una pista de audio compatible. "
+                            + "Si el canal debería tener sonido, puede ser un problema de la fuente.",
                     Toast.LENGTH_LONG).show();
+        };
+
+        mainHandler.postDelayed(audioTrackCheckRunnable, delayMs);
+    }
+
+    private void cancelAudioTrackCheck() {
+        if (audioTrackCheckRunnable != null) {
+            mainHandler.removeCallbacks(audioTrackCheckRunnable);
+            audioTrackCheckRunnable = null;
         }
     }
 
@@ -158,6 +252,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void releasePlayer() {
+        cancelAudioTrackCheck();
         if (player != null) {
             if (playerView != null) playerView.setPlayer(null);
             player.release();

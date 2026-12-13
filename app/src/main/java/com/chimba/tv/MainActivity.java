@@ -58,7 +58,6 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "chimba_tv_settings";
     private static final String PREF_FAVORITES = "favorite_channel_urls";
     private static final String PREF_PLAYLISTS = "playlist_sources_json";
-    private static final String COUNTRY_UNKNOWN = "__UNKNOWN__";
 
     private static final String SECTION_HOME = "Inicio";
     private static final String SECTION_LIVE = "TV en vivo";
@@ -100,7 +99,6 @@ public class MainActivity extends Activity {
     private LinearLayout mainContent;
     private LinearLayout contentColumn;
     private LinearLayout navigationContainer;
-    private int countryNavigationStartIndex = -1;
     private View selectedNavigationItem;
     private GridView channelGrid;
     private FrameLayout contentFrame;
@@ -118,7 +116,6 @@ public class MainActivity extends Activity {
     private boolean reloadRequested;
     private boolean heroCollapsed;
     private String selectedSection = SECTION_HOME;
-    private String selectedCountryCode = "";
     private String searchQuery = "";
 
     @Override
@@ -214,7 +211,6 @@ public class MainActivity extends Activity {
         heroCollapsed = false;
         heroBanner = null;
         selectedNavigationItem = null;
-        countryNavigationStartIndex = -1;
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -311,9 +307,6 @@ public class MainActivity extends Activity {
             if (section.equals(selectedSection)) selectedNavigationItem = item;
         }
 
-        countryNavigationStartIndex = navigationContainer.getChildCount();
-        rebuildCountryNavigation();
-
         TextView manage = actionButton("MIS LISTAS IPTV", "Administrar listas IPTV", this::showPlaylistManager);
         manage.setTextSize(tvMode ? 12 : 11);
         manage.setOnKeyListener((v, keyCode, event) -> {
@@ -357,109 +350,6 @@ public class MainActivity extends Activity {
         contentColumn.setPadding(dp(2), dp(2), dp(2), 0);
         mainContent.addView(contentColumn, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-    }
-
-    private Map<String, Integer> buildCountryCounts() {
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (Channel channel : allChannels) {
-            String code = channel.countryCode == null || channel.countryCode.isEmpty()
-                    ? COUNTRY_UNKNOWN : channel.countryCode;
-            Integer previous = counts.get(code);
-            counts.put(code, previous == null ? 1 : previous + 1);
-        }
-        return counts;
-    }
-
-    private String countryFilterLabel(String code) {
-        if (COUNTRY_UNKNOWN.equals(code)) return "🌐 País no identificado";
-        if (code == null || code.isEmpty()) return "🌎 Todos los países";
-        return CountryUtils.flagEmoji(code) + " " + CountryUtils.countryName(code);
-    }
-
-    private List<String> sortedCountryCodes(Map<String, Integer> counts) {
-        List<String> codes = new ArrayList<>(counts.keySet());
-        Collections.sort(codes, (first, second) ->
-                countryFilterLabel(first).compareToIgnoreCase(countryFilterLabel(second)));
-        return codes;
-    }
-
-    private void rebuildCountryNavigation() {
-        if (!sideLayout || navigationContainer == null || countryNavigationStartIndex < 0) return;
-        int childCount = navigationContainer.getChildCount();
-        if (childCount > countryNavigationStartIndex) {
-            navigationContainer.removeViews(countryNavigationStartIndex,
-                    childCount - countryNavigationStartIndex);
-        }
-
-        TextView countriesTitle = text("PAÍSES", tvMode ? 11 : 10,
-                Color.rgb(119, 151, 183), true);
-        countriesTitle.setPadding(dp(5), dp(9), 0, dp(5));
-        navigationContainer.addView(countriesTitle, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        Map<String, Integer> counts = buildCountryCounts();
-        addCountryNavigationRow("🌎  Todos los países (" + allChannels.size() + ")",
-                "", allChannels.size());
-
-        if (counts.isEmpty()) {
-            TextView loadingCountries = text("Los países aparecerán al cargar las listas",
-                    tvMode ? 10 : 9, Color.rgb(145, 162, 186), false);
-            loadingCountries.setPadding(dp(8), dp(5), dp(4), dp(5));
-            navigationContainer.addView(loadingCountries);
-            return;
-        }
-
-        for (String code : sortedCountryCodes(counts)) {
-            int count = counts.get(code);
-            String label = countryFilterLabel(code) + " (" + String.format(Locale.getDefault(), "%,d", count) + ")";
-            addCountryNavigationRow(label, code, count);
-        }
-    }
-
-    private void addCountryNavigationRow(String label, String countryCode, int count) {
-        TextView item = text(label, tvMode ? 11 : 10, Color.WHITE, true);
-        item.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-        item.setPadding(dp(11), 0, dp(7), 0);
-        item.setSingleLine(true);
-        item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        item.setBackgroundResource(R.drawable.chip_selector);
-        item.setSelected(countryCode.equals(selectedCountryCode));
-        item.setFocusable(true);
-        item.setFocusableInTouchMode(false);
-        item.setClickable(true);
-        item.setOnClickListener(v -> selectCountry(countryCode));
-        item.setOnKeyListener((v, keyCode, event) -> {
-            if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
-                    && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                focusChannelGrid();
-                return true;
-            }
-            return false;
-        });
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 34 : 32));
-        params.bottomMargin = dp(3);
-        navigationContainer.addView(item, params);
-    }
-
-    private void showCountryPickerDialog() {
-        Map<String, Integer> counts = buildCountryCounts();
-        List<String> codes = new ArrayList<>();
-        codes.add("");
-        codes.addAll(sortedCountryCodes(counts));
-
-        String[] labels = new String[codes.size()];
-        labels[0] = "🌎 Todos los países (" + allChannels.size() + ")";
-        for (int i = 1; i < codes.size(); i++) {
-            String code = codes.get(i);
-            labels[i] = countryFilterLabel(code) + " (" + counts.get(code) + ")";
-        }
-
-        new AlertDialog.Builder(this)
-                .setTitle("Filtrar canales por país")
-                .setItems(labels, (dialog, which) -> selectCountry(codes.get(which)))
-                .setNegativeButton("Cerrar", null)
-                .show();
     }
 
     private void addSidebarBrand(LinearLayout sidebar) {
@@ -568,15 +458,16 @@ public class MainActivity extends Activity {
         heroParent.addView(hero, heroParams);
         if (heroCollapsed && shouldCollapseHeroOnScroll()) hero.setVisibility(View.GONE);
 
-        ImageView artwork = new ImageView(this);
+        // Animated full artwork: fit the entire original composition so the sombrero
+        // vueltiao, chiva and Willys remain visible on TV and mobile screens.
+        AnimatedGifView artwork = new AnimatedGifView(
+                this, R.raw.chimba_banner_animated, R.drawable.chimba_banner_full_fallback);
         artwork.setFocusable(false);
         artwork.setFocusableInTouchMode(false);
-        artwork.setImageResource(tvMode ? R.drawable.chimba_banner_compact : R.drawable.chimba_banner);
-        artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        artwork.setBackgroundColor(Color.rgb(5, 9, 17));
-        artwork.setContentDescription("CHIMBA TV — El streaming de Colombia");
+        artwork.setContentDescription("CHIMBA TV — chiva, Willys y sombrero vueltiao animados");
         hero.addView(artwork, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER));
     }
 
     private boolean shouldCollapseHeroOnScroll() {
@@ -795,13 +686,6 @@ public class MainActivity extends Activity {
             chip.setOnClickListener(v -> selectSection(section));
         }
 
-        TextView countryPicker = actionButton("🌎", "Filtrar canales por país", this::showCountryPickerDialog);
-        countryPicker.setTextSize(tvMode ? 18 : 15);
-        LinearLayout.LayoutParams countryPickerParams = new LinearLayout.LayoutParams(
-                dp(tvMode ? 48 : 42), dp(tvMode ? 42 : 36));
-        countryPickerParams.leftMargin = dp(3);
-        navigationContainer.addView(countryPicker, countryPickerParams);
-
         if (tvMode) {
             TextView manage = actionButton("M3U", "Administrar listas IPTV", this::showPlaylistManager);
             manage.setTextSize(tvMode ? 12 : 11);
@@ -875,13 +759,6 @@ public class MainActivity extends Activity {
             navigationContainer.addView(chip, chipParams);
             chip.setOnClickListener(v -> selectSection(section));
         }
-
-        TextView countryPicker = actionButton("🌎 Países", "Filtrar canales por país", this::showCountryPickerDialog);
-        countryPicker.setTextSize(11);
-        LinearLayout.LayoutParams countryPickerParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
-        countryPickerParams.leftMargin = dp(2);
-        navigationContainer.addView(countryPicker, countryPickerParams);
     }
 
     private void addSectionHeading() {
@@ -894,9 +771,6 @@ public class MainActivity extends Activity {
         (contentColumn != null ? contentColumn : mainContent).addView(row, rowParams);
 
         String heading = SECTION_HOME.equals(selectedSection) ? "CANALES EN VIVO" : selectedSection.toUpperCase(Locale.ROOT);
-        if (!selectedCountryCode.isEmpty()) {
-            heading = "CANALES · " + countryFilterLabel(selectedCountryCode).toUpperCase(new Locale("es"));
-        }
         TextView headingView = text(heading, tvMode ? 21 : 15, Color.WHITE, true);
         row.addView(headingView,
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -1000,21 +874,9 @@ public class MainActivity extends Activity {
     }
 
     private void selectSection(String section) {
-        if (section == null) return;
-        if (section.equals(selectedSection) && selectedCountryCode.isEmpty()) return;
+        if (section == null || section.equals(selectedSection)) return;
         heroCollapsed = false;
         selectedSection = section;
-        selectedCountryCode = "";
-        buildInterface();
-        filterChannels();
-    }
-
-    private void selectCountry(String countryCode) {
-        String nextCode = countryCode == null ? "" : countryCode;
-        if (SECTION_HOME.equals(selectedSection) && nextCode.equals(selectedCountryCode)) return;
-        selectedSection = SECTION_HOME;
-        selectedCountryCode = nextCode;
-        heroCollapsed = false;
         buildInterface();
         filterChannels();
     }
@@ -1026,13 +888,6 @@ public class MainActivity extends Activity {
         for (Channel channel : allChannels) {
             String group = channel.group.toLowerCase(Locale.ROOT);
             String name = channel.name.toLowerCase(Locale.ROOT);
-            if (!selectedCountryCode.isEmpty()) {
-                if (COUNTRY_UNKNOWN.equals(selectedCountryCode)) {
-                    if (!channel.countryCode.isEmpty()) continue;
-                } else if (!selectedCountryCode.equals(channel.countryCode)) {
-                    continue;
-                }
-            }
             if (SECTION_FAVORITES.equals(selectedSection) && !favorites.contains(channel.url)) continue;
             if (SECTION_SPORTS.equals(selectedSection)
                     && !(group.contains("deporte") || group.contains("sport") || group.contains("espn")
@@ -1056,7 +911,6 @@ public class MainActivity extends Activity {
             filtered.add(channel);
         }
         adapter.setItems(filtered, favorites);
-        if (statusText != null && !loading) statusText.setText(formatCount(filtered.size()));
         if (tvMode && !filtered.isEmpty() && channelGrid != null) {
             channelGrid.post(() -> {
                 if (channelGrid.getSelectedItemPosition() < 0) channelGrid.setSelection(0);
@@ -1093,7 +947,6 @@ public class MainActivity extends Activity {
         if (activeSources.isEmpty()) {
             loading = false;
             allChannels.clear();
-            rebuildCountryNavigation();
             updateLoadingState();
             filterChannels();
             if (statusText != null) statusText.setText("No hay listas IPTV activas");
@@ -1132,12 +985,10 @@ public class MainActivity extends Activity {
             allChannels.clear();
             allChannels.addAll(result);
             loading = !finished;
-            rebuildCountryNavigation();
             updateLoadingState();
             filterChannels();
 
-            int visibleCount = adapter == null ? allChannels.size() : adapter.getCount();
-            String status = formatCount(visibleCount);
+            String status = formatCount(allChannels.size());
             if (!finished) status += " · cargando catálogo...";
             if (!errorSnapshot.isEmpty()) status += " · la fuente no respondió";
             if (statusText != null) statusText.setText(status);
@@ -1183,14 +1034,8 @@ public class MainActivity extends Activity {
             if (channel.url == null || channel.url.trim().isEmpty()) continue;
             String localizedGroup = localizeGroup(channel.group);
             Channel normalized = new Channel(channel.name, channel.url, localizedGroup,
-                    channel.logo, sourceName, channel.countryCode);
-            Channel existing = unique.get(normalized.url);
-            if (existing == null) {
-                unique.put(normalized.url, normalized);
-            } else if (existing.countryCode.isEmpty() && !normalized.countryCode.isEmpty()) {
-                unique.put(normalized.url, new Channel(existing.name, existing.url, existing.group,
-                        existing.logo, existing.sourceName, normalized.countryCode));
-            }
+                    channel.logo, sourceName);
+            unique.putIfAbsent(normalized.url, normalized);
         }
     }
 
@@ -1265,13 +1110,65 @@ public class MainActivity extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(14), dp(8), dp(14), dp(8));
+        content.setPadding(dp(14), dp(8), dp(14), dp(10));
+        content.setFocusable(true);
+        content.setFocusableInTouchMode(true);
 
         TextView intro = text(
                 "Agrega tus enlaces M3U/M3U8, activa las fuentes que quieras usar y organiza el orden de carga.",
                 tvMode ? 14 : 12, Color.rgb(173, 190, 211), false);
-        intro.setPadding(0, 0, 0, dp(10));
-        content.addView(intro);
+        intro.setPadding(0, 0, 0, dp(7));
+        content.addView(intro, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog[] dialogHolder = new AlertDialog[1];
+
+        // Keep the primary actions ABOVE the scrolling playlist list.
+        // This avoids the bottom system-navigation area clipping "Guardar y cargar"
+        // on Fire TV Stick and ONN devices.
+        final Runnable[] refreshRows = new Runnable[1];
+
+        TextView addButton = actionButton("+  AGREGAR LISTA IPTV",
+                "Agregar una nueva lista M3U o M3U8",
+                () -> showAddPlaylistDialog(working, refreshRows[0]));
+        addButton.setTextSize(tvMode ? 14 : 12);
+        addButton.setPadding(dp(10), dp(7), dp(10), dp(7));
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 44 : 40));
+        addParams.bottomMargin = dp(6);
+        content.addView(addButton, addParams);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(actionsRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 48 : 44)));
+
+        TextView closeButton = actionButton("CERRAR", "Cerrar sin guardar los cambios",
+                () -> {
+                    if (dialogHolder[0] != null) dialogHolder[0].dismiss();
+                });
+        closeButton.setTextSize(tvMode ? 12 : 10);
+        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 0.85f);
+        closeParams.rightMargin = dp(6);
+        actionsRow.addView(closeButton, closeParams);
+
+        TextView saveButton = actionButton("GUARDAR Y CARGAR",
+                "Guardar las listas IPTV y volver a cargarlas",
+                () -> {
+                    playlistSources.clear();
+                    for (PlaylistSource source : working) playlistSources.add(source.copy());
+                    savePlaylistSettings();
+                    if (dialogHolder[0] != null) dialogHolder[0].dismiss();
+                    loadPlaylists();
+                    Toast.makeText(this, "Listas IPTV guardadas.", Toast.LENGTH_SHORT).show();
+                });
+        saveButton.setTextSize(tvMode ? 14 : 11);
+        saveButton.setTextColor(Color.WHITE);
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1.5f);
+        actionsRow.addView(saveButton, saveParams);
 
         LinearLayout listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
@@ -1279,53 +1176,53 @@ public class MainActivity extends Activity {
         ScrollView listScroll = new ScrollView(this);
         listScroll.setFillViewport(false);
         listScroll.setVerticalScrollBarEnabled(true);
+        listScroll.setFocusable(true);
+        listScroll.setFocusableInTouchMode(false);
+        listScroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         listScroll.addView(listContainer, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         content.addView(listScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        final Runnable[] refreshRows = new Runnable[1];
         refreshRows[0] = () -> rebuildPlaylistRows(working, listContainer, refreshRows[0]);
-
-        TextView addButton = actionButton("+  AGREGAR LISTA IPTV",
-                "Agregar una nueva lista M3U o M3U8",
-                () -> showAddPlaylistDialog(working, refreshRows[0]));
-        addButton.setTextSize(tvMode ? 15 : 13);
-        addButton.setPadding(dp(12), dp(8), dp(12), dp(8));
-        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 48 : 42));
-        addParams.topMargin = dp(10);
-        content.addView(addButton, addParams);
-
         refreshRows[0].run();
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("MIS LISTAS IPTV")
                 .setView(content)
-                .setPositiveButton("Guardar y cargar", null)
-                .setNegativeButton("Cancelar", null)
                 .create();
+        dialogHolder[0] = dialog;
 
         dialog.setOnShowListener(ignored -> {
-            android.widget.Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            saveButton.setOnClickListener(v -> {
-                playlistSources.clear();
-                for (PlaylistSource source : working) playlistSources.add(source.copy());
-                savePlaylistSettings();
-                dialog.dismiss();
-                loadPlaylists();
-                Toast.makeText(this, "Listas IPTV guardadas.", Toast.LENGTH_SHORT).show();
-            });
             if (dialog.getWindow() != null) {
-                int width = (int) (getResources().getDisplayMetrics().widthPixels * (tvMode ? 0.82f : 0.94f));
-                int height = (int) (getResources().getDisplayMetrics().heightPixels * (tvMode ? 0.78f : 0.76f));
+                int width = (int) (getResources().getDisplayMetrics().widthPixels
+                        * (tvMode ? 0.86f : 0.94f));
+                int height = (int) (getResources().getDisplayMetrics().heightPixels
+                        * (tvMode ? 0.84f : 0.78f));
                 dialog.getWindow().setLayout(width, height);
+            }
+
+            // Initial focus stays in the list when sources exist; DPAD-UP reaches
+            // the always-visible action buttons above it.
+            if (working.isEmpty()) {
+                addButton.requestFocus();
+            } else {
+                View firstRow = listContainer.getChildAt(0);
+                if (firstRow != null) {
+                    firstRow.setFocusable(true);
+                    firstRow.setFocusableInTouchMode(false);
+                    firstRow.requestFocus();
+                } else {
+                    addButton.requestFocus();
+                }
             }
         });
         dialog.show();
         if (dialog.getWindow() != null) {
-            int width = (int) (getResources().getDisplayMetrics().widthPixels * (tvMode ? 0.82f : 0.94f));
-            int height = (int) (getResources().getDisplayMetrics().heightPixels * (tvMode ? 0.78f : 0.76f));
+            int width = (int) (getResources().getDisplayMetrics().widthPixels
+                    * (tvMode ? 0.86f : 0.94f));
+            int height = (int) (getResources().getDisplayMetrics().heightPixels
+                    * (tvMode ? 0.84f : 0.78f));
             dialog.getWindow().setLayout(width, height);
         }
     }
@@ -1353,6 +1250,9 @@ public class MainActivity extends Activity {
             background.setCornerRadius(dp(10));
             background.setStroke(dp(1), Color.rgb(35, 59, 82));
             card.setBackground(background);
+            card.setFocusable(true);
+            card.setFocusableInTouchMode(false);
+            card.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             cardParams.bottomMargin = dp(8);
