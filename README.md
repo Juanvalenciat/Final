@@ -1,6 +1,21 @@
-# CHIMBA TV Premium 2.2.0 — proyecto Android
+# CHIMBA TV Premium 2.4.0 — proyecto Android
 
 Proyecto fuente de CHIMBA TV para celulares Android, Android TV, Fire TV Stick y ONN.
+
+## Listas iniciales
+
+- En la primera apertura de la versión 2.4.0 se conserva la lista IPTV-org y se agrega una sola vez la lista M3U adicional solicitada (`http://190.60.32.178:8178/playlist.m3u`).
+- Si el usuario ya tenía esa dirección guardada, no se duplica y se respeta su estado activado/desactivado y su posición.
+- La migración se ejecuta una sola vez; si después se elimina desde **MIS LISTAS IPTV**, no se vuelve a agregar automáticamente.
+
+## Carpetas dinámicas de listas M3U (2.4.0)
+
+- Al cargar o actualizar listas M3U/M3U8, CHIMBA TV detecta automáticamente los grupos definidos en `group-title` o `#EXTGRP`.
+- Crea accesos para los grupos reales encontrados (por ejemplo, Colombia, España, Francia o Kids) en la navegación lateral de TV/ONN/Fire Stick y en la navegación desplazable de teléfonos.
+- Al abrir una carpeta, muestra únicamente los canales cuyo grupo M3U coincide exactamente con el seleccionado.
+- Se conserva el nombre del grupo de la lista; no se adivinan países ni se inventan categorías.
+- Se omiten carpetas vacías y etiquetas genéricas como “Otros”, “Unknown”, “Sin categoría” o “País no identificado”. Las categorías fijas existentes siguen disponibles.
+- La detección se actualiza automáticamente al agregar, quitar, activar, desactivar o recargar listas.
 
 ## Cambios de esta actualización
 
@@ -43,7 +58,7 @@ El workflow está en `.github/workflows/android.yml`.
 2. Sube el contenido del proyecto a la raíz del repositorio de GitHub.
 3. Confirma y envía los cambios a la rama `main`.
 4. En GitHub abre **Actions** y ejecuta el workflow **Android CI** (o espera a que se ejecute tras el `push`).
-5. Descarga el artefacto **CHIMBA-TV-APK**.
+5. Descarga el artefacto **CHIMBA-TV-2.4.0-APK**.
 6. Dentro del artefacto estará `app-debug.apk`.
 
 El proyecto utiliza Java 17, Android Gradle Plugin 8.7.3 y Gradle 8.9. La compilación debe verificarse en un entorno con Android SDK configurado.

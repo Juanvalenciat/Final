@@ -6,6 +6,9 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.util.LruCache;
 import android.os.Handler;
 import android.os.Looper;
@@ -70,6 +73,7 @@ public class ChannelAdapter extends BaseAdapter {
         TextView subtitle;
         TextView favorite;
         Channel channel;
+        int accentColor;
     }
 
     public ChannelAdapter(Context context, boolean tvMode, boolean wideLayout, Set<String> favorites,
@@ -106,15 +110,20 @@ public class ChannelAdapter extends BaseAdapter {
 
         Channel channel = getItem(position);
         holder.channel = channel;
+        holder.accentColor = neonAccent(channel.name);
+        holder.card.setBackground(neonCardBackground(holder.accentColor));
+        holder.logoPanel.setBackground(logoPanelBackground(holder.accentColor));
+        holder.initials.setShadowLayer(dp(7), 0f, 0f, holder.accentColor);
+        holder.title.setShadowLayer(dp(2), 0f, 0f, colorWithAlpha(holder.accentColor, 75));
+        holder.favorite.setBackground(favoriteBadgeBackground(holder.accentColor));
         holder.initials.setText(initials(channel.name));
-        holder.logoPanel.setBackground(logoBackground(channel.name));
         holder.title.setText(channel.name);
         holder.subtitle.setText(channel.group);
 
         boolean isFavorite = favorites != null && favorites.contains(channel.url);
         holder.favorite.setText(isFavorite ? "★" : "☆");
         holder.favorite.setTextColor(isFavorite
-                ? Color.rgb(255, 211, 92) : Color.rgb(160, 181, 205));
+                ? Color.rgb(255, 218, 105) : Color.rgb(236, 245, 255));
         holder.favorite.setContentDescription(isFavorite ? "Quitar de favoritos" : "Agregar a favoritos");
         holder.card.setContentDescription("Reproducir " + channel.name);
         bindLogo(holder, channel.logo);
@@ -128,7 +137,7 @@ public class ChannelAdapter extends BaseAdapter {
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         int padding = dp(tvMode ? 4 : (wideLayout ? 5 : 6));
         card.setPadding(padding, padding, padding, padding);
-        card.setBackgroundResource(R.drawable.row_selector);
+        card.setBackground(neonCardBackground(neonAccent("CHIMBA")));
         card.setFocusable(true);
         card.setFocusableInTouchMode(false);
         card.setClickable(true);
@@ -138,7 +147,7 @@ public class ChannelAdapter extends BaseAdapter {
         holder.card = card;
 
         FrameLayout logoPanel = new FrameLayout(context);
-        logoPanel.setBackground(logoBackground("CHIMBA"));
+        logoPanel.setBackground(logoPanelBackground(neonAccent("CHIMBA")));
         int logoHeight = tvMode ? 52 : (wideLayout ? 58 : 58);
         LinearLayout.LayoutParams logoPanelParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(logoHeight));
@@ -167,7 +176,7 @@ public class ChannelAdapter extends BaseAdapter {
         TextView favorite = new TextView(context);
         favorite.setTextSize(tvMode ? 14 : 15);
         favorite.setGravity(Gravity.CENTER);
-        favorite.setBackgroundResource(R.drawable.chip_selector);
+        favorite.setBackground(favoriteBadgeBackground(neonAccent("CHIMBA")));
         favorite.setFocusable(false); // D-pad focus stays on the whole channel card.
         favorite.setFocusableInTouchMode(false);
         favorite.setClickable(true);  // Still works with touch on phones/tablets.
@@ -351,18 +360,87 @@ public class ChannelAdapter extends BaseAdapter {
         }
     }
 
-    private GradientDrawable logoBackground(String value) {
-        int hash = value == null ? 0 : value.toLowerCase(Locale.ROOT).hashCode();
+    private int neonAccent(String value) {
         int[][] palette = {
-                {14, 83, 111}, {37, 69, 132}, {89, 49, 126}, {111, 56, 74},
-                {22, 103, 88}, {93, 78, 37}, {35, 82, 104}, {69, 55, 117}
+                {35, 222, 255},   // electric cyan
+                {177, 76, 255},   // violet
+                {58, 137, 255},   // royal blue
+                {244, 67, 220},   // magenta
+                {31, 226, 194}    // aqua
         };
-        int[] c = palette[(hash & 0x7fffffff) % palette.length];
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(Math.min(255, c[0] + 26), Math.min(255, c[1] + 26),
-                        Math.min(255, c[2] + 26)), Color.rgb(c[0], c[1], c[2])});
-        bg.setCornerRadius(dp(12));
-        return bg;
+        int hash = value == null ? 0 : value.toLowerCase(Locale.ROOT).hashCode();
+        int[] rgb = palette[(hash & 0x7fffffff) % palette.length];
+        return Color.rgb(rgb[0], rgb[1], rgb[2]);
+    }
+
+    private int colorWithAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((Math.max(0, Math.min(255, alpha)) & 0xFF) << 24);
+    }
+
+    private int mixColor(int base, int accent, float amount) {
+        float inverse = 1f - amount;
+        return Color.rgb(
+                Math.round(Color.red(base) * inverse + Color.red(accent) * amount),
+                Math.round(Color.green(base) * inverse + Color.green(accent) * amount),
+                Math.round(Color.blue(base) * inverse + Color.blue(accent) * amount));
+    }
+
+    /**
+     * Each channel gets a subtle neon edge. Focus/press states brighten the same accent
+     * instead of changing card size, so the six-column TV grid remains compact.
+     */
+    private StateListDrawable neonCardBackground(int accent) {
+        StateListDrawable selector = new StateListDrawable();
+        selector.addState(new int[]{android.R.attr.state_focused},
+                layeredNeonCard(accent, true));
+        selector.addState(new int[]{android.R.attr.state_pressed},
+                layeredNeonCard(accent, true));
+        selector.addState(new int[]{android.R.attr.state_selected},
+                layeredNeonCard(accent, true));
+        selector.addState(new int[]{}, layeredNeonCard(accent, false));
+        selector.setEnterFadeDuration(90);
+        selector.setExitFadeDuration(90);
+        return selector;
+    }
+
+    private LayerDrawable layeredNeonCard(int accent, boolean emphasized) {
+        GradientDrawable outer = new GradientDrawable();
+        outer.setColor(Color.rgb(5, 11, 22));
+        outer.setCornerRadius(dp(14));
+        outer.setStroke(dp(emphasized ? 4 : 3),
+                colorWithAlpha(accent, emphasized ? 205 : 72));
+
+        int top = emphasized ? mixColor(Color.rgb(10, 19, 35), accent, 0.18f)
+                : Color.rgb(10, 18, 32);
+        GradientDrawable inner = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{top, Color.rgb(5, 10, 20)});
+        inner.setCornerRadius(dp(12));
+        inner.setStroke(dp(emphasized ? 2 : 1),
+                colorWithAlpha(accent, emphasized ? 255 : 205));
+
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{outer, inner});
+        int inset = dp(emphasized ? 4 : 3);
+        layers.setLayerInset(1, inset, inset, inset, inset);
+        return layers;
+    }
+
+    private GradientDrawable logoPanelBackground(int accent) {
+        GradientDrawable panel = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{
+                        mixColor(Color.rgb(13, 24, 42), accent, 0.13f),
+                        Color.rgb(6, 13, 25)
+                });
+        panel.setCornerRadius(dp(10));
+        panel.setStroke(dp(1), colorWithAlpha(accent, 90));
+        return panel;
+    }
+
+    private GradientDrawable favoriteBadgeBackground(int accent) {
+        GradientDrawable badge = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(13, 24, 42), Color.rgb(5, 11, 22)});
+        badge.setCornerRadius(dp(20));
+        badge.setStroke(dp(1), colorWithAlpha(accent, 210));
+        return badge;
     }
 
     private String initials(String name) {
