@@ -804,7 +804,6 @@ public class MainActivity extends Activity {
         channelGrid.setColumnWidth(dp(tvMode ? 124 : (sideLayout ? 128 : (wideLayout ? 104 : 154))));
         channelGrid.setFocusable(true);
         channelGrid.setFocusableInTouchMode(false);
-        channelGrid.setItemsCanFocus(true);
         channelGrid.setSmoothScrollbarEnabled(true);
         channelGrid.setVerticalScrollBarEnabled(true);
         channelGrid.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
