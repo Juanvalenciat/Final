@@ -15,7 +15,6 @@ public class ColombiaWaveView extends View {
     public ColombiaWaveView(Context context) {
         super(context);
         density = getResources().getDisplayMetrics().density;
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         setFocusable(false);
     }
 

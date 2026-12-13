@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -79,6 +80,9 @@ public class MainActivity extends Activity {
     private final String[] sectionIcons = {"⌂", "▣", "▤", "▥", "⚽", "☆", "✦", "♫"};
 
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    // Filtering a large IPTV catalogue must never block Android TV's main/UI thread.
+    private final ExecutorService filterExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicInteger filterGeneration = new AtomicInteger();
     private final List<Channel> allChannels = new ArrayList<>();
     private final Set<String> favorites = new HashSet<>();
     private final List<PlaylistSource> playlistSources = new ArrayList<>();
@@ -108,6 +112,7 @@ public class MainActivity extends Activity {
     private FrameLayout contentFrame;
     private EditText searchInput;
     private TextView statusText;
+    private TextView sectionHeadingView;
     private TextView emptyText;
     private ProgressBar progressBar;
     private ChannelAdapter adapter;
@@ -121,6 +126,7 @@ public class MainActivity extends Activity {
     private boolean heroCollapsed;
     private String selectedSection = SECTION_HOME;
     private String searchQuery = "";
+    private boolean resetGridSelectionAfterFilter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -215,6 +221,7 @@ public class MainActivity extends Activity {
         heroCollapsed = false;
         heroBanner = null;
         selectedNavigationItem = null;
+        sectionHeadingView = null;
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -308,6 +315,7 @@ public class MainActivity extends Activity {
             item.setFocusableInTouchMode(false);
             item.setClickable(true);
             item.setContentDescription(section);
+            item.setTag(section);
 
             TextView icon = text(sectionIcons[i], tvMode ? 20 : 17,
                     Color.rgb(226, 248, 255), true);
@@ -327,15 +335,12 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams.MATCH_PARENT, 1f));
 
             item.setOnFocusChangeListener((v, hasFocus) -> {
-                if (hasFocus) {
-                    icon.setTextColor(Color.rgb(126, 249, 255));
-                    icon.setShadowLayer(dp(8), 0f, 0f, Color.rgb(0, 210, 255));
-                    label.setShadowLayer(dp(6), 0f, 0f, Color.argb(175, 180, 50, 255));
-                } else {
-                    icon.setTextColor(Color.rgb(226, 248, 255));
-                    icon.setShadowLayer(dp(5), 0f, 0f, Color.argb(190, 0, 208, 255));
-                    label.setShadowLayer(dp(3), 0f, 0f, Color.argb(65, 70, 165, 255));
-                }
+                // Keep D-pad focus feedback cheap: the selector draws the neon border;
+                // avoid rebuilding blurred text shadows on every focus transition.
+                icon.setTextColor(hasFocus
+                        ? Color.rgb(126, 249, 255) : Color.rgb(226, 248, 255));
+                label.setTextColor(hasFocus
+                        ? Color.rgb(225, 252, 255) : Color.WHITE);
             });
             item.setOnClickListener(v -> selectSection(section));
             item.setOnKeyListener((v, keyCode, event) -> {
@@ -621,13 +626,25 @@ public class MainActivity extends Activity {
 
     private void focusGridPosition(int position) {
         if (channelGrid == null || adapter == null || position < 0 || position >= adapter.getCount()) return;
+        int childIndex = position - channelGrid.getFirstVisiblePosition();
+        if (childIndex >= 0 && childIndex < channelGrid.getChildCount()) {
+            // Most D-pad moves stay inside the visible rows. Focus that child
+            // immediately instead of scheduling an extra layout/post cycle.
+            View item = channelGrid.getChildAt(childIndex);
+            if (item != null) {
+                if (!item.hasFocus()) item.requestFocus();
+                if (channelGrid.getSelectedItemPosition() != position) channelGrid.setSelection(position);
+                return;
+            }
+        }
+        // Only scroll/layout when the requested row is outside the viewport.
         channelGrid.setSelection(position);
         channelGrid.post(() -> {
             if (channelGrid == null) return;
-            int childIndex = position - channelGrid.getFirstVisiblePosition();
-            if (childIndex >= 0 && childIndex < channelGrid.getChildCount()) {
-                View item = channelGrid.getChildAt(childIndex);
-                if (item != null) item.requestFocus();
+            int visibleIndex = position - channelGrid.getFirstVisiblePosition();
+            if (visibleIndex >= 0 && visibleIndex < channelGrid.getChildCount()) {
+                View item = channelGrid.getChildAt(visibleIndex);
+                if (item != null && !item.hasFocus()) item.requestFocus();
             }
         });
     }
@@ -758,6 +775,8 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(tvMode ? 17 : 13), 0, dp(tvMode ? 17 : 13), 0);
             chip.setSingleLine(true);
             chip.setBackgroundResource(R.drawable.chip_selector);
+            chip.setTag(section);
+            chip.setContentDescription(section);
             chip.setSelected(section.equals(selectedSection));
             chip.setFocusable(true);
             chip.setFocusableInTouchMode(false);
@@ -845,6 +864,8 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(13), 0, dp(13), 0);
             chip.setSingleLine(true);
             chip.setBackgroundResource(R.drawable.chip_selector);
+            chip.setTag(section);
+            chip.setContentDescription(section);
             chip.setSelected(section.equals(selectedSection));
             chip.setFocusable(true);
             chip.setClickable(true);
@@ -866,7 +887,8 @@ public class MainActivity extends Activity {
         (contentColumn != null ? contentColumn : mainContent).addView(row, rowParams);
 
         String heading = SECTION_HOME.equals(selectedSection) ? "CANALES EN VIVO" : selectedSection.toUpperCase(Locale.ROOT);
-        TextView headingView = text(heading, tvMode ? 21 : 15, Color.WHITE, true);
+        sectionHeadingView = text(heading, tvMode ? 21 : 15, Color.WHITE, true);
+        TextView headingView = sectionHeadingView;
         headingView.setShadowLayer(dp(6), 0f, 0f, Color.argb(90, 41, 217, 242));
         row.addView(headingView,
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -971,62 +993,117 @@ public class MainActivity extends Activity {
 
     private void selectSection(String section) {
         if (section == null || section.equals(selectedSection)) return;
-        heroCollapsed = false;
         selectedSection = section;
-        buildInterface();
+        heroCollapsed = false;
+        resetGridSelectionAfterFilter = true;
+
+        // Update the existing views instead of rebuilding the whole Activity.
+        // Recreating the sidebar, banner and GridView on every category change
+        // caused visible pauses on low-memory Fire TV devices.
+        updateNavigationSelection();
+        updateSectionHeading();
+        updateHeroVisibility();
         filterChannels();
+    }
+
+    private void updateNavigationSelection() {
+        if (navigationContainer == null) return;
+        selectedNavigationItem = null;
+        for (int i = 0; i < navigationContainer.getChildCount(); i++) {
+            View child = navigationContainer.getChildAt(i);
+            Object tag = child.getTag();
+            if (!(tag instanceof String)) continue;
+            boolean selected = selectedSection.equals(tag);
+            child.setSelected(selected);
+            if (selected) selectedNavigationItem = child;
+        }
+    }
+
+    private void updateSectionHeading() {
+        if (sectionHeadingView == null) return;
+        String heading = SECTION_HOME.equals(selectedSection)
+                ? "CANALES EN VIVO" : selectedSection.toUpperCase(Locale.ROOT);
+        sectionHeadingView.setText(heading);
+    }
+
+    private void updateHeroVisibility() {
+        if (heroBanner == null) return;
+        heroBanner.animate().cancel();
+        heroBanner.setAlpha(1f);
+        heroBanner.setTranslationY(0f);
+        heroBanner.setVisibility(SECTION_HOME.equals(selectedSection) ? View.VISIBLE : View.GONE);
     }
 
     private void filterChannels() {
         if (adapter == null) return;
-        String query = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
-        List<Channel> filtered = new ArrayList<>();
-        for (Channel channel : allChannels) {
-            String group = channel.group.toLowerCase(Locale.ROOT);
-            String name = channel.name.toLowerCase(Locale.ROOT);
-            if (SECTION_FAVORITES.equals(selectedSection) && !favorites.contains(channel.url)) continue;
-            if (SECTION_SPORTS.equals(selectedSection)
-                    && !(group.contains("deporte") || group.contains("sport") || group.contains("espn")
-                    || name.contains("espn") || name.contains("sport") || name.contains("futbol")
-                    || name.contains("fútbol"))) continue;
-            if (SECTION_MOVIES.equals(selectedSection)
-                    && !(group.contains("película") || group.contains("pelicula") || group.contains("movie")
-                    || group.contains("cine") || name.contains("película") || name.contains("movie"))) continue;
-            if (SECTION_SERIES.equals(selectedSection)
-                    && !(group.contains("serie") || group.contains("series") || name.contains("series"))) continue;
-            if (SECTION_KIDS.equals(selectedSection)
-                    && !(group.contains("infantil") || group.contains("kids") || group.contains("cartoon")
-                    || name.contains("kids") || name.contains("cartoon"))) continue;
-            if (SECTION_MUSIC.equals(selectedSection)
-                    && !(group.contains("música") || group.contains("musica") || group.contains("music"))) continue;
-            if (SECTION_LIVE.equals(selectedSection)
-                    && (group.contains("película") || group.contains("pelicula") || group.contains("movie")
-                    || group.contains("serie") || group.contains("infantil") || group.contains("kids"))) continue;
-            if (!query.isEmpty() && !name.contains(query) && !group.contains(query)
-                    && !channel.sourceName.toLowerCase(Locale.ROOT).contains(query)) continue;
-            filtered.add(channel);
-        }
-        adapter.setItems(filtered, favorites);
-        if (tvMode && !filtered.isEmpty() && channelGrid != null) {
-            channelGrid.post(() -> {
-                if (channelGrid.getSelectedItemPosition() < 0) channelGrid.setSelection(0);
-                if (channelGrid.hasFocus()) {
-                    View selectedCard = channelGrid.getSelectedView();
-                    if (selectedCard != null) selectedCard.requestFocus();
+
+        final int requestId = filterGeneration.incrementAndGet();
+        final String section = selectedSection;
+        final String query = searchQuery == null
+                ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+        final List<Channel> sourceSnapshot = new ArrayList<>(allChannels);
+        final Set<String> favoriteSnapshot = new HashSet<>(favorites);
+        final boolean loadingSnapshot = loading;
+        final boolean noEnabledPlaylists = !hasEnabledPlaylists();
+        final boolean resetSelection = resetGridSelectionAfterFilter;
+
+        // Large M3U lists can contain 10k+ entries. Do the O(n) filtering off
+        // the UI thread and discard obsolete searches/category requests.
+        filterExecutor.execute(() -> {
+            List<Channel> filtered = new ArrayList<>();
+            for (Channel channel : sourceSnapshot) {
+                if (requestId != filterGeneration.get()) return;
+                String group = channel.group.toLowerCase(Locale.ROOT);
+                String name = channel.name.toLowerCase(Locale.ROOT);
+                if (SECTION_FAVORITES.equals(section) && !favoriteSnapshot.contains(channel.url)) continue;
+                if (SECTION_SPORTS.equals(section)
+                        && !(group.contains("deporte") || group.contains("sport") || group.contains("espn")
+                        || name.contains("espn") || name.contains("sport") || name.contains("futbol")
+                        || name.contains("fútbol"))) continue;
+                if (SECTION_MOVIES.equals(section)
+                        && !(group.contains("película") || group.contains("pelicula") || group.contains("movie")
+                        || group.contains("cine") || name.contains("película") || name.contains("movie"))) continue;
+                if (SECTION_SERIES.equals(section)
+                        && !(group.contains("serie") || group.contains("series") || name.contains("series"))) continue;
+                if (SECTION_KIDS.equals(section)
+                        && !(group.contains("infantil") || group.contains("kids") || group.contains("cartoon")
+                        || name.contains("kids") || name.contains("cartoon"))) continue;
+                if (SECTION_MUSIC.equals(section)
+                        && !(group.contains("música") || group.contains("musica") || group.contains("music"))) continue;
+                if (SECTION_LIVE.equals(section)
+                        && (group.contains("película") || group.contains("pelicula") || group.contains("movie")
+                        || group.contains("serie") || group.contains("infantil") || group.contains("kids"))) continue;
+                if (!query.isEmpty() && !name.contains(query) && !group.contains(query)
+                        && !channel.sourceName.toLowerCase(Locale.ROOT).contains(query)) continue;
+                filtered.add(channel);
+            }
+
+            runOnUiThread(() -> {
+                if (requestId != filterGeneration.get() || adapter == null) return;
+                adapter.setItems(filtered, favorites);
+                if (resetSelection) resetGridSelectionAfterFilter = false;
+                if (channelGrid != null && !filtered.isEmpty()) {
+                    if (resetSelection || channelGrid.getSelectedItemPosition() < 0) {
+                        channelGrid.setSelection(0);
+                    }
+                    if (tvMode && channelGrid.hasFocus()) {
+                        View selectedCard = channelGrid.getSelectedView();
+                        if (selectedCard != null && !selectedCard.hasFocus()) selectedCard.requestFocus();
+                    }
+                }
+                if (emptyText != null) {
+                    if (sourceSnapshot.isEmpty() && loadingSnapshot) {
+                        emptyText.setText("Cargando canales de tus listas IPTV...");
+                    } else if (sourceSnapshot.isEmpty() && noEnabledPlaylists) {
+                        emptyText.setText("No hay listas activas. Abre MIS LISTAS IPTV para agregar o activar una.");
+                    } else if (sourceSnapshot.isEmpty()) {
+                        emptyText.setText("No se pudieron cargar canales. Revisa las listas o tu conexión.");
+                    } else if (filtered.isEmpty()) {
+                        emptyText.setText("No encontramos canales con esos filtros.");
+                    }
                 }
             });
-        }
-        if (emptyText != null) {
-            if (allChannels.isEmpty() && loading) {
-                emptyText.setText("Cargando canales de tus listas IPTV...");
-            } else if (allChannels.isEmpty() && !hasEnabledPlaylists()) {
-                emptyText.setText("No hay listas activas. Abre MIS LISTAS IPTV para agregar o activar una.");
-            } else if (allChannels.isEmpty()) {
-                emptyText.setText("No se pudieron cargar canales. Revisa las listas o tu conexión.");
-            } else if (filtered.isEmpty()) {
-                emptyText.setText("No encontramos canales con esos filtros.");
-            }
-        }
+        });
     }
 
     private void loadPlaylists() {
@@ -1526,5 +1603,6 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         executor.shutdownNow();
+        filterExecutor.shutdownNow();
     }
 }

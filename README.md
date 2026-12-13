@@ -55,3 +55,7 @@ La aplicación es un reproductor. La disponibilidad, calidad, audio, restriccion
 
 ## CHIMBA TV 2.3.11 – Panel lateral Premium Neón
 Ver `CAMBIOS-2.3.11-PANEL-NEON.md` para el alcance visual aprobado.
+
+
+## CHIMBA TV 2.3.12 – Optimización Fire TV / ONN
+Ver `CAMBIOS-2.3.12-OPTIMIZACION-FIRE-TV.md`. Esta versión evita reconstruir toda la interfaz al cambiar de categoría, filtra los catálogos M3U en segundo plano y reduce el trabajo de renderizado de los efectos neón y del banner animado.

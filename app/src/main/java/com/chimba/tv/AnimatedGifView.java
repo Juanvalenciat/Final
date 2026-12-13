@@ -83,7 +83,10 @@ public class AnimatedGifView extends View {
             movie.draw(canvas, 0f, 0f);
             canvas.restore();
 
-            if (isShown()) postInvalidateDelayed(50L);
+            // The source GIF advances at roughly 150 ms per frame. Redrawing every
+            // 50 ms repeats the same frame and wastes CPU on Fire Stick/ONN.
+            // 100 ms keeps motion visually fluid while avoiding redundant paints.
+            if (isShown()) postInvalidateDelayed(100L);
             return;
         }
 

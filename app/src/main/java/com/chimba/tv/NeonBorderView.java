@@ -11,7 +11,7 @@ import android.graphics.SweepGradient;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
-/** A restrained animated cyan-blue-violet neon line that travels around the sidebar. */
+/** Hardware-friendly animated cyan-blue-violet neon trim for the sidebar. */
 public class NeonBorderView extends View {
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -20,6 +20,7 @@ public class NeonBorderView extends View {
     private ValueAnimator animator;
     private float rotation;
     private final float density;
+    private long lastFrameNanos;
 
     public NeonBorderView(Context context) {
         super(context);
@@ -27,13 +28,12 @@ public class NeonBorderView extends View {
         setWillNotDraw(false);
         setClickable(false);
         setFocusable(false);
-        // Software rendering enables a soft coloured halo around the animated stroke.
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        // Keep the view on the normal hardware-accelerated canvas. A software
+        // layer plus blurred shadow was too expensive on Fire TV/ONN hardware.
+        setLayerType(View.LAYER_TYPE_NONE, null);
         glowPaint.setStyle(Paint.Style.STROKE);
-        glowPaint.setStrokeWidth(dp(2.8f));
         glowPaint.setStrokeCap(Paint.Cap.ROUND);
         edgePaint.setStyle(Paint.Style.STROKE);
-        edgePaint.setStrokeWidth(dp(1.5f));
         edgePaint.setStrokeCap(Paint.Cap.ROUND);
     }
 
@@ -64,17 +64,23 @@ public class NeonBorderView extends View {
         float radius = dp(20f);
         ensureGradient(bounds.centerX(), bounds.centerY());
 
+        // Simulate the neon halo with three inexpensive GPU strokes rather
+        // than expensive per-frame Paint.setShadowLayer() software blurs.
         glowPaint.setShader(sweepGradient);
-        glowPaint.setShadowLayer(dp(8f), 0f, 0f, Color.argb(210, 0, 190, 255));
+        glowPaint.setStrokeWidth(dp(7f));
+        glowPaint.setAlpha(28);
         canvas.drawRoundRect(bounds, radius, radius, glowPaint);
-        glowPaint.clearShadowLayer();
-        glowPaint.setStrokeWidth(dp(1.5f));
-        glowPaint.setShadowLayer(dp(4f), 0f, 0f, Color.argb(160, 184, 54, 255));
+        glowPaint.setStrokeWidth(dp(4f));
+        glowPaint.setAlpha(78);
         canvas.drawRoundRect(bounds, radius, radius, glowPaint);
-        glowPaint.clearShadowLayer();
+        glowPaint.setStrokeWidth(dp(2.4f));
+        glowPaint.setAlpha(175);
+        canvas.drawRoundRect(bounds, radius, radius, glowPaint);
+        glowPaint.setShader(null);
 
         edgePaint.setShader(sweepGradient);
-        edgePaint.setStrokeWidth(dp(1.25f));
+        edgePaint.setStrokeWidth(dp(1.35f));
+        edgePaint.setAlpha(255);
         canvas.drawRoundRect(bounds, radius, radius, edgePaint);
     }
 
@@ -83,20 +89,28 @@ public class NeonBorderView extends View {
         super.onAttachedToWindow();
         if (animator == null) {
             animator = ValueAnimator.ofFloat(0f, 360f);
-            animator.setDuration(6200L);
+            animator.setDuration(7600L);
             animator.setRepeatCount(ValueAnimator.INFINITE);
             animator.setInterpolator(new LinearInterpolator());
             animator.addUpdateListener(value -> {
-                rotation = (Float) value.getAnimatedValue();
-                invalidate();
+                long now = System.nanoTime();
+                // Limit redraws to ~30 fps. The animation remains smooth while
+                // reducing GPU work on entry-level streaming devices.
+                if (now - lastFrameNanos >= 33_000_000L) {
+                    rotation = (Float) value.getAnimatedValue();
+                    lastFrameNanos = now;
+                    invalidate();
+                }
             });
         }
+        lastFrameNanos = 0L;
         if (!animator.isStarted()) animator.start();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         if (animator != null) animator.cancel();
+        lastFrameNanos = 0L;
         super.onDetachedFromWindow();
     }
 }
