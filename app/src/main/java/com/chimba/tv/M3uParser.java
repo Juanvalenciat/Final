@@ -28,6 +28,7 @@ public final class M3uParser {
             String name = null;
             String group = "Otros";
             String logo = "";
+            String country = "";
             boolean waitingForUrl = false;
 
             while ((line = reader.readLine()) != null) {
@@ -38,6 +39,8 @@ public final class M3uParser {
                     name = extractDisplayName(line);
                     group = extractAttribute(line, "group-title");
                     logo = extractAttribute(line, "tvg-logo");
+                    country = extractAttribute(line, "tvg-country");
+                    if (country == null || country.trim().isEmpty()) country = extractAttribute(line, "country");
                     String tvgName = extractAttribute(line, "tvg-name");
                     if (name == null || name.trim().isEmpty()) name = tvgName;
                     if (group == null || group.trim().isEmpty()) group = "Otros";
@@ -56,11 +59,12 @@ public final class M3uParser {
                 if (line.startsWith("#")) continue;
 
                 if (waitingForUrl && (line.startsWith("http://") || line.startsWith("https://"))) {
-                    channels.add(new Channel(name, line, group, logo, sourceName));
+                    channels.add(new Channel(name, line, group, logo, sourceName, country));
                     waitingForUrl = false;
                     name = null;
                     group = "Otros";
                     logo = "";
+                    country = "";
                 }
             }
         }

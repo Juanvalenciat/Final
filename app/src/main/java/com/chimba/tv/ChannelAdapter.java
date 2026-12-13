@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -58,7 +59,9 @@ public class ChannelAdapter extends BaseAdapter {
         TextView title;
         TextView subtitle;
         TextView favorite;
+        TextView country;
         Channel channel;
+        boolean favoriteLongPressHandled;
     }
 
     public ChannelAdapter(Context context, boolean tvMode, boolean wideLayout, Set<String> favorites,
@@ -95,17 +98,24 @@ public class ChannelAdapter extends BaseAdapter {
 
         Channel channel = getItem(position);
         holder.channel = channel;
+        holder.favoriteLongPressHandled = false;
         holder.initials.setText(initials(channel.name));
         holder.logoPanel.setBackground(logoBackground(channel.name));
         holder.title.setText(channel.name);
         holder.subtitle.setText(channel.group);
+        String countryLabel = channel.countryCode.isEmpty()
+                ? "🌐 País no identificado"
+                : CountryUtils.flagEmoji(channel.countryCode) + " " + CountryUtils.countryName(channel.countryCode);
+        holder.country.setText(countryLabel);
+        holder.country.setContentDescription("País: " + CountryUtils.countryName(channel.countryCode));
 
         boolean isFavorite = favorites != null && favorites.contains(channel.url);
         holder.favorite.setText(isFavorite ? "★" : "☆");
         holder.favorite.setTextColor(isFavorite
                 ? Color.rgb(255, 211, 92) : Color.rgb(160, 181, 205));
         holder.favorite.setContentDescription(isFavorite ? "Quitar de favoritos" : "Agregar a favoritos");
-        holder.card.setContentDescription("Reproducir " + channel.name);
+        holder.card.setContentDescription("Reproducir " + channel.name
+                + ". Para favoritos, mantén presionado OK o pulsa MENÚ en el control remoto.");
         bindLogo(holder, channel.logo);
         return convertView;
     }
@@ -121,8 +131,33 @@ public class ChannelAdapter extends BaseAdapter {
         card.setFocusable(true);
         card.setFocusableInTouchMode(false);
         card.setClickable(true);
-        card.setMinimumHeight(dp(tvMode ? 98 : (wideLayout ? 104 : 108)));
+        card.setMinimumHeight(dp(tvMode ? 104 : (wideLayout ? 110 : 114)));
         card.setOnClickListener(v -> openChannel(holder.channel));
+        card.setOnKeyListener((view, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_MENU) {
+                if (event.getAction() == KeyEvent.ACTION_UP) toggleFavorite(holder.channel);
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                    || keyCode == KeyEvent.KEYCODE_ENTER
+                    || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) {
+                        holder.favoriteLongPressHandled = false;
+                    } else if (!holder.favoriteLongPressHandled) {
+                        holder.favoriteLongPressHandled = true;
+                        toggleFavorite(holder.channel);
+                    }
+                    return true;
+                }
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    if (!holder.favoriteLongPressHandled) openChannel(holder.channel);
+                    holder.favoriteLongPressHandled = false;
+                    return true;
+                }
+            }
+            return false;
+        });
         holder.card = card;
 
         FrameLayout logoPanel = new FrameLayout(context);
@@ -156,7 +191,7 @@ public class ChannelAdapter extends BaseAdapter {
         favorite.setTextSize(tvMode ? 14 : 15);
         favorite.setGravity(Gravity.CENTER);
         favorite.setBackgroundResource(R.drawable.chip_selector);
-        favorite.setFocusable(false); // D-pad focus stays on the whole channel card.
+        favorite.setFocusable(false); // Touch star; TV remote uses long-OK or MENU on the focused card.
         favorite.setFocusableInTouchMode(false);
         favorite.setClickable(true);  // Still works with touch on phones/tablets.
         favorite.setOnClickListener(v -> {
@@ -194,6 +229,19 @@ public class ChannelAdapter extends BaseAdapter {
         subtitleParams.topMargin = dp(1);
         card.addView(subtitle, subtitleParams);
         holder.subtitle = subtitle;
+
+        TextView country = new TextView(context);
+        country.setTextColor(Color.rgb(111, 202, 222));
+        country.setTextSize(tvMode ? 7.5f : 8.5f);
+        country.setGravity(Gravity.CENTER);
+        country.setSingleLine(true);
+        country.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        country.setFocusable(false);
+        LinearLayout.LayoutParams countryParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        countryParams.topMargin = dp(1);
+        card.addView(country, countryParams);
+        holder.country = country;
         return holder;
     }
 
@@ -259,6 +307,12 @@ public class ChannelAdapter extends BaseAdapter {
             return null;
         } finally {
             if (connection != null) connection.disconnect();
+        }
+    }
+
+    private void toggleFavorite(Channel channel) {
+        if (favoriteListener != null && channel != null) {
+            favoriteListener.onFavoriteChanged(channel);
         }
     }
 
