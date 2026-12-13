@@ -1,6 +1,7 @@
 package com.chimba.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
@@ -10,10 +11,12 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
+import android.view.KeyEvent;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
@@ -21,6 +24,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,16 +44,19 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 /**
  * CHIMBA TV Premium. Responsive Android interface for phones, Android TV and TV sticks.
- * Controlled test build: loads only the IPTV-org catalogue.
+ * Supports user-managed M3U/M3U8 sources with persistent ordering and activation.
  */
 public class MainActivity extends Activity {
-    private static final String PRIMARY_PLAYLIST_URL = "https://iptv-org.github.io/iptv/index.m3u";
+    private static final String DEFAULT_PLAYLIST_NAME = "IPTV-org";
+    private static final String DEFAULT_PLAYLIST_URL = "https://iptv-org.github.io/iptv/index.m3u";
     private static final String PREFS_NAME = "chimba_tv_settings";
     private static final String PREF_FAVORITES = "favorite_channel_urls";
-    private static final String LEGACY_PREF_CUSTOM_FILES = "custom_playlist_files";
-    private static final String LEGACY_PREF_CUSTOM_URLS = "custom_playlist_urls";
+    private static final String PREF_PLAYLISTS = "playlist_sources_json";
 
     private static final String SECTION_HOME = "Inicio";
     private static final String SECTION_LIVE = "TV en vivo";
@@ -69,6 +76,23 @@ public class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
     private final List<Channel> allChannels = new ArrayList<>();
     private final Set<String> favorites = new HashSet<>();
+    private final List<PlaylistSource> playlistSources = new ArrayList<>();
+
+    private static class PlaylistSource {
+        String name;
+        String url;
+        boolean enabled;
+
+        PlaylistSource(String name, String url, boolean enabled) {
+            this.name = name;
+            this.url = url;
+            this.enabled = enabled;
+        }
+
+        PlaylistSource copy() {
+            return new PlaylistSource(name, url, enabled);
+        }
+    }
 
     private LinearLayout root;
     private LinearLayout mainContent;
@@ -81,11 +105,13 @@ public class MainActivity extends Activity {
     private TextView emptyText;
     private ProgressBar progressBar;
     private ChannelAdapter adapter;
+    private View heroBanner;
 
     private boolean tvMode;
     private boolean wideLayout;
     private boolean loading;
     private boolean reloadRequested;
+    private boolean heroCollapsed;
     private String selectedSection = SECTION_HOME;
     private String searchQuery = "";
 
@@ -105,15 +131,80 @@ public class MainActivity extends Activity {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         Set<String> savedFavorites = prefs.getStringSet(PREF_FAVORITES, Collections.emptySet());
         favorites.addAll(savedFavorites);
-        // Controlled test build: remove stale custom M3U entries from previous versions.
-        prefs.edit().remove(LEGACY_PREF_CUSTOM_FILES).remove(LEGACY_PREF_CUSTOM_URLS).apply();
+        loadPlaylistSettings(prefs);
 
         buildInterface();
         loadPlaylists();
     }
 
+    private void loadPlaylistSettings(SharedPreferences prefs) {
+        String saved = prefs.getString(PREF_PLAYLISTS, null);
+        if (saved == null) {
+            playlistSources.add(new PlaylistSource(
+                    DEFAULT_PLAYLIST_NAME, DEFAULT_PLAYLIST_URL, true));
+            savePlaylistSettings();
+            return;
+        }
+
+        try {
+            JSONArray array = new JSONArray(saved);
+            Set<String> seenUrls = new HashSet<>();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (item == null) continue;
+                String name = item.optString("name", "").trim();
+                String url = item.optString("url", "").trim();
+                boolean enabled = item.optBoolean("enabled", true);
+                if (name.isEmpty() || !isHttpPlaylistUrl(url)) continue;
+                if (seenUrls.add(url.toLowerCase(Locale.ROOT))) {
+                    playlistSources.add(new PlaylistSource(name, url, enabled));
+                }
+            }
+        } catch (Exception ignored) {
+            playlistSources.clear();
+            playlistSources.add(new PlaylistSource(
+                    DEFAULT_PLAYLIST_NAME, DEFAULT_PLAYLIST_URL, true));
+            savePlaylistSettings();
+        }
+    }
+
+    private void savePlaylistSettings() {
+        JSONArray array = new JSONArray();
+        for (PlaylistSource source : playlistSources) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("name", source.name);
+                item.put("url", source.url);
+                item.put("enabled", source.enabled);
+                array.put(item);
+            } catch (Exception ignored) { }
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putString(PREF_PLAYLISTS, array.toString()).apply();
+    }
+
+    private boolean hasEnabledPlaylists() {
+        for (PlaylistSource source : playlistSources) {
+            if (source.enabled) return true;
+        }
+        return false;
+    }
+
+    private boolean isHttpPlaylistUrl(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        try {
+            URL parsed = new URL(value.trim());
+            String protocol = parsed.getProtocol();
+            return parsed.getHost() != null && !parsed.getHost().isEmpty()
+                    && ("http".equalsIgnoreCase(protocol) || "https".equalsIgnoreCase(protocol));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private void buildInterface() {
         wideLayout = tvMode || getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        heroBanner = null;
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(5, 9, 17));
@@ -164,6 +255,9 @@ public class MainActivity extends Activity {
         header.addView(titleColumn, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1f));
 
+        TextView manage = actionButton("M3U", "Administrar listas IPTV", this::showPlaylistManager);
+        manage.setTextSize(10);
+        header.addView(manage, new LinearLayout.LayoutParams(dp(42), dp(42)));
         header.addView(actionButton("↻", "Actualizar canales", this::loadPlaylists),
                 new LinearLayout.LayoutParams(dp(42), dp(42)));
     }
@@ -189,12 +283,18 @@ public class MainActivity extends Activity {
                 Color.rgb(41, 217, 194), true));
         toolbar.addView(titleColumn, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        TextView manage = actionButton("M3U", "Administrar listas IPTV", this::showPlaylistManager);
+        manage.setTextSize(11);
+        toolbar.addView(manage, new LinearLayout.LayoutParams(dp(48), dp(40)));
         toolbar.addView(actionButton("↻", "Actualizar canales", this::loadPlaylists),
                 new LinearLayout.LayoutParams(dp(48), dp(40)));
     }
 
     private void addHeroBanner() {
         FrameLayout hero = new FrameLayout(this);
+        heroBanner = hero;
+        hero.setFocusable(false);
+        hero.setFocusableInTouchMode(false);
         GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{Color.rgb(12, 30, 48), Color.rgb(5, 9, 17)});
         background.setCornerRadius(dp(16));
@@ -210,14 +310,65 @@ public class MainActivity extends Activity {
         heroParams.topMargin = dp(4);
         heroParams.bottomMargin = dp(8);
         mainContent.addView(hero, heroParams);
+        if (heroCollapsed && shouldCollapseHeroOnScroll()) hero.setVisibility(View.GONE);
 
         ImageView artwork = new ImageView(this);
+        artwork.setFocusable(false);
+        artwork.setFocusableInTouchMode(false);
         artwork.setImageResource(R.drawable.chimba_banner);
         artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
         artwork.setBackgroundColor(Color.rgb(5, 9, 17));
         artwork.setContentDescription("CHIMBA TV — El streaming de Colombia");
         hero.addView(artwork, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private boolean shouldCollapseHeroOnScroll() {
+        return tvMode || (wideLayout
+                && getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE);
+    }
+
+    private void collapseHeroBanner() {
+        if (heroBanner != null && shouldCollapseHeroOnScroll() && !heroCollapsed) {
+            heroCollapsed = true;
+            heroBanner.animate().cancel();
+            heroBanner.setVisibility(View.VISIBLE);
+            heroBanner.animate()
+                    .alpha(0f)
+                    .translationY(-dp(18))
+                    .setDuration(170)
+                    .withEndAction(() -> {
+                        if (heroBanner != null && heroCollapsed) {
+                            heroBanner.setVisibility(View.GONE);
+                        }
+                    })
+                    .start();
+        }
+    }
+
+    private void expandHeroBanner() {
+        if (heroBanner != null && heroCollapsed) {
+            heroCollapsed = false;
+            heroBanner.animate().cancel();
+            heroBanner.setVisibility(View.VISIBLE);
+            heroBanner.setAlpha(0f);
+            heroBanner.setTranslationY(-dp(18));
+            heroBanner.animate().alpha(1f).translationY(0f).setDuration(170).start();
+        }
+    }
+
+    private void focusChannelGrid() {
+        if (channelGrid == null) return;
+        collapseHeroBanner();
+        if (adapter != null && adapter.getCount() > 0) {
+            channelGrid.setSelection(0);
+        }
+        channelGrid.post(() -> {
+            if (channelGrid == null) return;
+            channelGrid.requestFocus();
+            View firstCard = channelGrid.getChildAt(0);
+            if (firstCard != null) firstCard.requestFocus();
+        });
     }
 
     private void addSearchBar() {
@@ -289,6 +440,17 @@ public class MainActivity extends Activity {
             chip.setFocusable(true);
             chip.setFocusableInTouchMode(false);
             chip.setClickable(true);
+            chip.setOnFocusChangeListener((v, hasFocus) -> {
+                if (tvMode && hasFocus) expandHeroBanner();
+            });
+            chip.setOnKeyListener((v, keyCode, event) -> {
+                if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
+                        && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    focusChannelGrid();
+                    return true;
+                }
+                return false;
+            });
             LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, dp(tvMode ? 42 : 36));
             chipParams.rightMargin = dp(8);
@@ -297,8 +459,40 @@ public class MainActivity extends Activity {
             chip.setOnClickListener(v -> selectSection(section));
         }
 
+        if (tvMode) {
+            TextView manage = actionButton("M3U", "Administrar listas IPTV", this::showPlaylistManager);
+            manage.setTextSize(tvMode ? 12 : 11);
+            manage.setOnFocusChangeListener((v, hasFocus) -> {
+                if (tvMode && hasFocus) expandHeroBanner();
+            });
+            manage.setOnKeyListener((v, keyCode, event) -> {
+                if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
+                        && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    focusChannelGrid();
+                    return true;
+                }
+                return false;
+            });
+            LinearLayout.LayoutParams manageParams = new LinearLayout.LayoutParams(
+                    dp(tvMode ? 48 : 42), dp(tvMode ? 42 : 36));
+            manageParams.leftMargin = dp(3);
+            navigationContainer.addView(manage, manageParams);
+
+        }
+
         TextView refresh = actionButton("↻", "Actualizar canales", this::loadPlaylists);
         refresh.setTextSize(tvMode ? 19 : 16);
+        refresh.setOnFocusChangeListener((v, hasFocus) -> {
+            if (tvMode && hasFocus) expandHeroBanner();
+        });
+        refresh.setOnKeyListener((v, keyCode, event) -> {
+            if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
+                    && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                focusChannelGrid();
+                return true;
+            }
+            return false;
+        });
         LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(
                 dp(tvMode ? 48 : 42), dp(tvMode ? 42 : 36));
         refreshParams.leftMargin = dp(3);
@@ -402,6 +596,29 @@ public class MainActivity extends Activity {
         channelGrid.setSmoothScrollbarEnabled(true);
         channelGrid.setVerticalScrollBarEnabled(true);
         channelGrid.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        channelGrid.setOnFocusChangeListener((view, hasFocus) -> {
+            if (tvMode && hasFocus) collapseHeroBanner();
+        });
+        channelGrid.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(android.widget.AbsListView view, int scrollState) { }
+
+            @Override
+            public void onScroll(android.widget.AbsListView view, int firstVisibleItem,
+                                 int visibleItemCount, int totalItemCount) {
+                if (!shouldCollapseHeroOnScroll()) return;
+                View firstChild = channelGrid.getChildAt(0);
+                boolean atTop = firstVisibleItem == 0
+                        && (firstChild == null || firstChild.getTop() >= -dp(8));
+                if (tvMode && channelGrid.hasFocus()) {
+                    collapseHeroBanner();
+                } else if (atTop) {
+                    expandHeroBanner();
+                } else {
+                    collapseHeroBanner();
+                }
+            }
+        });
         adapter = new ChannelAdapter(this, tvMode, wideLayout, favorites,
                 this::playChannel, this::toggleFavorite);
         channelGrid.setAdapter(adapter);
@@ -420,6 +637,7 @@ public class MainActivity extends Activity {
 
     private void selectSection(String section) {
         if (section == null || section.equals(selectedSection)) return;
+        heroCollapsed = false;
         selectedSection = section;
         buildInterface();
         filterChannels();
@@ -458,11 +676,22 @@ public class MainActivity extends Activity {
         if (tvMode && !filtered.isEmpty() && channelGrid != null) {
             channelGrid.post(() -> {
                 if (channelGrid.getSelectedItemPosition() < 0) channelGrid.setSelection(0);
+                if (channelGrid.hasFocus()) {
+                    View selectedCard = channelGrid.getSelectedView();
+                    if (selectedCard != null) selectedCard.requestFocus();
+                }
             });
         }
         if (emptyText != null) {
-            if (allChannels.isEmpty()) emptyText.setText("Cargando canales del catálogo...");
-            else if (filtered.isEmpty()) emptyText.setText("No encontramos canales con esos filtros.");
+            if (allChannels.isEmpty() && loading) {
+                emptyText.setText("Cargando canales de tus listas IPTV...");
+            } else if (allChannels.isEmpty() && !hasEnabledPlaylists()) {
+                emptyText.setText("No hay listas activas. Abre MIS LISTAS IPTV para agregar o activar una.");
+            } else if (allChannels.isEmpty()) {
+                emptyText.setText("No se pudieron cargar canales. Revisa las listas o tu conexión.");
+            } else if (filtered.isEmpty()) {
+                emptyText.setText("No encontramos canales con esos filtros.");
+            }
         }
     }
 
@@ -471,17 +700,40 @@ public class MainActivity extends Activity {
             reloadRequested = true;
             return;
         }
+
+        List<PlaylistSource> activeSources = new ArrayList<>();
+        for (PlaylistSource source : playlistSources) {
+            if (source.enabled) activeSources.add(source.copy());
+        }
+
+        if (activeSources.isEmpty()) {
+            loading = false;
+            allChannels.clear();
+            updateLoadingState();
+            filterChannels();
+            if (statusText != null) statusText.setText("No hay listas IPTV activas");
+            return;
+        }
+
         loading = true;
         updateLoadingState();
 
         executor.execute(() -> {
             LinkedHashMap<String, Channel> unique = new LinkedHashMap<>();
             List<String> errors = new ArrayList<>();
-            try {
-                List<Channel> primary = downloadPlaylist(PRIMARY_PLAYLIST_URL, "IPTV-org");
-                mergeChannels(unique, primary);
-            } catch (Exception e) {
-                errors.add("Catálogo IPTV-org: " + safeMessage(e));
+            for (int i = 0; i < activeSources.size(); i++) {
+                PlaylistSource source = activeSources.get(i);
+                final String progress = "Cargando " + source.name + " (" + (i + 1)
+                        + "/" + activeSources.size() + ")...";
+                runOnUiThread(() -> {
+                    if (statusText != null) statusText.setText(progress);
+                });
+                try {
+                    List<Channel> channels = downloadPlaylist(source.url, source.name);
+                    mergeChannels(unique, channels, source.name);
+                } catch (Exception e) {
+                    errors.add(source.name + ": " + safeMessage(e));
+                }
             }
             publishPlaylistSnapshot(unique, errors, true);
         });
@@ -504,10 +756,12 @@ public class MainActivity extends Activity {
             if (statusText != null) statusText.setText(status);
             if (finished && !errorSnapshot.isEmpty() && allChannels.isEmpty()) {
                 Toast.makeText(MainActivity.this,
-                        "No se pudo descargar el catálogo. Revisa tu conexión.", Toast.LENGTH_LONG).show();
+                        "No se pudo cargar ninguna lista. Revisa las URL y tu conexión.",
+                        Toast.LENGTH_LONG).show();
             } else if (finished && !errorSnapshot.isEmpty()) {
                 Toast.makeText(MainActivity.this,
-                        "Se cargó el catálogo disponible, pero hubo errores de conexión.", Toast.LENGTH_LONG).show();
+                        "Se cargaron algunas listas, pero otras fuentes no respondieron.",
+                        Toast.LENGTH_LONG).show();
             }
             if (finished && reloadRequested) {
                 reloadRequested = false;
@@ -537,12 +791,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void mergeChannels(Map<String, Channel> unique, List<Channel> channels) {
+    private void mergeChannels(Map<String, Channel> unique, List<Channel> channels, String sourceName) {
         for (Channel channel : channels) {
             if (channel.url == null || channel.url.trim().isEmpty()) continue;
             String localizedGroup = localizeGroup(channel.group);
             Channel normalized = new Channel(channel.name, channel.url, localizedGroup,
-                    channel.logo, "IPTV-org");
+                    channel.logo, sourceName);
             unique.putIfAbsent(normalized.url, normalized);
         }
     }
@@ -571,7 +825,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateLoadingState() {
-        if (statusText != null) statusText.setText(loading ? "Cargando catálogo IPTV-org..." : formatCount(allChannels.size()));
+        if (statusText != null) statusText.setText(loading ? "Cargando listas IPTV..." : formatCount(allChannels.size()));
         if (progressBar != null) progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
         if (emptyText != null && loading && allChannels.isEmpty()) emptyText.setText("Cargando canales del catálogo...");
     }
@@ -601,6 +855,235 @@ public class MainActivity extends Activity {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
                 .putStringSet(PREF_FAVORITES, new HashSet<>(favorites)).apply();
         filterChannels();
+    }
+
+    private void showPlaylistManager() {
+        List<PlaylistSource> working = new ArrayList<>();
+        for (PlaylistSource source : playlistSources) working.add(source.copy());
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(14), dp(8), dp(14), dp(8));
+
+        TextView intro = text(
+                "Agrega tus enlaces M3U/M3U8, activa las fuentes que quieras usar y organiza el orden de carga.",
+                tvMode ? 14 : 12, Color.rgb(173, 190, 211), false);
+        intro.setPadding(0, 0, 0, dp(10));
+        content.addView(intro);
+
+        LinearLayout listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+
+        ScrollView listScroll = new ScrollView(this);
+        listScroll.setFillViewport(false);
+        listScroll.setVerticalScrollBarEnabled(true);
+        listScroll.addView(listContainer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        content.addView(listScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final Runnable[] refreshRows = new Runnable[1];
+        refreshRows[0] = () -> rebuildPlaylistRows(working, listContainer, refreshRows[0]);
+
+        TextView addButton = actionButton("+  AGREGAR LISTA IPTV",
+                "Agregar una nueva lista M3U o M3U8",
+                () -> showAddPlaylistDialog(working, refreshRows[0]));
+        addButton.setTextSize(tvMode ? 15 : 13);
+        addButton.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 48 : 42));
+        addParams.topMargin = dp(10);
+        content.addView(addButton, addParams);
+
+        refreshRows[0].run();
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("MIS LISTAS IPTV")
+                .setView(content)
+                .setPositiveButton("Guardar y cargar", null)
+                .setNegativeButton("Cancelar", null)
+                .create();
+
+        dialog.setOnShowListener(ignored -> {
+            android.widget.Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            saveButton.setOnClickListener(v -> {
+                playlistSources.clear();
+                for (PlaylistSource source : working) playlistSources.add(source.copy());
+                savePlaylistSettings();
+                dialog.dismiss();
+                loadPlaylists();
+                Toast.makeText(this, "Listas IPTV guardadas.", Toast.LENGTH_SHORT).show();
+            });
+            if (dialog.getWindow() != null) {
+                int width = (int) (getResources().getDisplayMetrics().widthPixels * (tvMode ? 0.82f : 0.94f));
+                int height = (int) (getResources().getDisplayMetrics().heightPixels * (tvMode ? 0.78f : 0.76f));
+                dialog.getWindow().setLayout(width, height);
+            }
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * (tvMode ? 0.82f : 0.94f));
+            int height = (int) (getResources().getDisplayMetrics().heightPixels * (tvMode ? 0.78f : 0.76f));
+            dialog.getWindow().setLayout(width, height);
+        }
+    }
+
+    private void rebuildPlaylistRows(List<PlaylistSource> working,
+                                     LinearLayout container, Runnable refreshRows) {
+        container.removeAllViews();
+        if (working.isEmpty()) {
+            TextView empty = text("Todavía no tienes listas. Usa AGREGAR LISTA IPTV para comenzar.",
+                    tvMode ? 15 : 13, Color.rgb(173, 190, 211), false);
+            empty.setPadding(dp(8), dp(18), dp(8), dp(18));
+            container.addView(empty);
+            return;
+        }
+
+        for (int i = 0; i < working.size(); i++) {
+            final int position = i;
+            PlaylistSource source = working.get(i);
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(10), dp(8), dp(10), dp(8));
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(Color.rgb(13, 24, 39));
+            background.setCornerRadius(dp(10));
+            background.setStroke(dp(1), Color.rgb(35, 59, 82));
+            card.setBackground(background);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cardParams.bottomMargin = dp(8);
+            container.addView(card, cardParams);
+
+            TextView name = text((i + 1) + ". " + source.name,
+                    tvMode ? 16 : 14, Color.WHITE, true);
+            card.addView(name);
+
+            TextView url = text(source.url, tvMode ? 12 : 10,
+                    Color.rgb(145, 169, 194), false);
+            url.setMaxLines(2);
+            url.setPadding(0, dp(3), 0, dp(5));
+            card.addView(url);
+
+            LinearLayout controls = new LinearLayout(this);
+            controls.setOrientation(LinearLayout.HORIZONTAL);
+            controls.setGravity(Gravity.CENTER_VERTICAL);
+            card.addView(controls, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 44 : 38)));
+
+            CheckBox enabled = new CheckBox(this);
+            enabled.setText("Activa");
+            enabled.setTextColor(Color.WHITE);
+            enabled.setTextSize(tvMode ? 13 : 11);
+            enabled.setButtonTintList(android.content.res.ColorStateList.valueOf(
+                    Color.rgb(41, 217, 194)));
+            enabled.setChecked(source.enabled);
+            enabled.setFocusable(true);
+            enabled.setOnCheckedChangeListener((button, checked) -> source.enabled = checked);
+            controls.addView(enabled, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+            TextView up = actionButton("↑", "Subir " + source.name,
+                    () -> {
+                        if (position > 0) {
+                            Collections.swap(working, position, position - 1);
+                            refreshRows.run();
+                        }
+                    });
+            up.setTextSize(tvMode ? 19 : 17);
+            controls.addView(up, new LinearLayout.LayoutParams(dp(tvMode ? 48 : 42),
+                    LinearLayout.LayoutParams.MATCH_PARENT));
+
+            TextView down = actionButton("↓", "Bajar " + source.name,
+                    () -> {
+                        if (position < working.size() - 1) {
+                            Collections.swap(working, position, position + 1);
+                            refreshRows.run();
+                        }
+                    });
+            down.setTextSize(tvMode ? 19 : 17);
+            LinearLayout.LayoutParams downParams = new LinearLayout.LayoutParams(
+                    dp(tvMode ? 48 : 42), LinearLayout.LayoutParams.MATCH_PARENT);
+            downParams.leftMargin = dp(5);
+            controls.addView(down, downParams);
+
+            TextView remove = actionButton("✕", "Eliminar " + source.name,
+                    () -> new AlertDialog.Builder(this)
+                            .setTitle("Eliminar lista")
+                            .setMessage("¿Quieres quitar la lista \"" + source.name + "\"?")
+                            .setNegativeButton("Cancelar", null)
+                            .setPositiveButton("Eliminar", (dialog, which) -> {
+                                working.remove(source);
+                                refreshRows.run();
+                            }).show());
+            remove.setTextSize(tvMode ? 17 : 15);
+            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
+                    dp(tvMode ? 48 : 42), LinearLayout.LayoutParams.MATCH_PARENT);
+            removeParams.leftMargin = dp(5);
+            controls.addView(remove, removeParams);
+        }
+    }
+
+    private void showAddPlaylistDialog(List<PlaylistSource> working, Runnable refreshRows) {
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        EditText nameInput = new EditText(this);
+        nameInput.setSingleLine(true);
+        nameInput.setTextColor(Color.WHITE);
+        nameInput.setHintTextColor(Color.rgb(126, 143, 168));
+        nameInput.setHint("Nombre de la lista");
+        nameInput.setTextSize(15);
+        fields.addView(nameInput, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
+
+        EditText urlInput = new EditText(this);
+        urlInput.setSingleLine(true);
+        urlInput.setTextColor(Color.WHITE);
+        urlInput.setHintTextColor(Color.rgb(126, 143, 168));
+        urlInput.setHint("https://servidor.com/lista.m3u");
+        urlInput.setTextSize(15);
+        urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        fields.addView(urlInput, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
+
+        AlertDialog addDialog = new AlertDialog.Builder(this)
+                .setTitle("Agregar lista IPTV")
+                .setView(fields)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Agregar", null)
+                .create();
+
+        addDialog.setOnShowListener(ignored -> {
+            android.widget.Button add = addDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            add.setOnClickListener(v -> {
+                String name = nameInput.getText().toString().trim();
+                String url = urlInput.getText().toString().trim();
+                if (name.isEmpty()) {
+                    nameInput.setError("Escribe un nombre para la lista.");
+                    nameInput.requestFocus();
+                    return;
+                }
+                if (!isHttpPlaylistUrl(url)) {
+                    urlInput.setError("Ingresa una URL M3U/M3U8 válida con http o https.");
+                    urlInput.requestFocus();
+                    return;
+                }
+                for (PlaylistSource source : working) {
+                    if (source.url.equalsIgnoreCase(url)) {
+                        urlInput.setError("Esta URL ya está agregada.");
+                        urlInput.requestFocus();
+                        return;
+                    }
+                }
+                working.add(new PlaylistSource(name, url, true));
+                refreshRows.run();
+                addDialog.dismiss();
+            });
+        });
+        addDialog.show();
     }
 
     private TextView actionButton(String label, String description, Runnable action) {
@@ -635,6 +1118,7 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        heroCollapsed = false;
         wideLayout = tvMode || newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
         buildInterface();
         filterChannels();
