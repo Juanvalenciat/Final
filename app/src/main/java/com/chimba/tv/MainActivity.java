@@ -35,7 +35,6 @@ import androidx.core.view.WindowCompat;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -57,12 +56,9 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     private static final String DEFAULT_PLAYLIST_NAME = "IPTV-org";
     private static final String DEFAULT_PLAYLIST_URL = "https://iptv-org.github.io/iptv/index.m3u";
-    private static final String SECONDARY_PLAYLIST_NAME = "Lista M3U adicional";
-    private static final String SECONDARY_PLAYLIST_URL = "http://190.60.32.178:8178/playlist.m3u";
     private static final String PREFS_NAME = "chimba_tv_settings";
     private static final String PREF_FAVORITES = "favorite_channel_urls";
     private static final String PREF_PLAYLISTS = "playlist_sources_json";
-    private static final String PREF_SECONDARY_PLAYLIST_SEEDED = "secondary_playlist_seeded_240";
 
     private static final String SECTION_HOME = "Inicio";
     private static final String SECTION_LIVE = "TV en vivo";
@@ -78,8 +74,6 @@ public class MainActivity extends Activity {
             SECTION_SPORTS, SECTION_FAVORITES, SECTION_KIDS, SECTION_MUSIC
     };
     private final String[] sectionIcons = {"⌂", "▣", "▤", "▥", "⚽", "☆", "✦", "♫"};
-    // Additional folders are discovered from each loaded M3U group-title / EXTGRP value.
-    private final List<String> dynamicGroups = new ArrayList<>();
 
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
     private final List<Channel> allChannels = new ArrayList<>();
@@ -123,7 +117,6 @@ public class MainActivity extends Activity {
     private boolean reloadRequested;
     private boolean heroCollapsed;
     private String selectedSection = SECTION_HOME;
-    private String selectedDynamicGroup;
     private String searchQuery = "";
 
     @Override
@@ -153,46 +146,29 @@ public class MainActivity extends Activity {
         if (saved == null) {
             playlistSources.add(new PlaylistSource(
                     DEFAULT_PLAYLIST_NAME, DEFAULT_PLAYLIST_URL, true));
-        } else {
-            try {
-                JSONArray array = new JSONArray(saved);
-                Set<String> seenUrls = new HashSet<>();
-                for (int i = 0; i < array.length(); i++) {
-                    JSONObject item = array.optJSONObject(i);
-                    if (item == null) continue;
-                    String name = item.optString("name", "").trim();
-                    String url = item.optString("url", "").trim();
-                    boolean enabled = item.optBoolean("enabled", true);
-                    if (name.isEmpty() || !isHttpPlaylistUrl(url)) continue;
-                    if (seenUrls.add(url.toLowerCase(Locale.ROOT))) {
-                        playlistSources.add(new PlaylistSource(name, url, enabled));
-                    }
-                }
-            } catch (Exception ignored) {
-                playlistSources.clear();
-                playlistSources.add(new PlaylistSource(
-                        DEFAULT_PLAYLIST_NAME, DEFAULT_PLAYLIST_URL, true));
-            }
+            savePlaylistSettings();
+            return;
         }
 
-        // One-time migration: add the user's second M3U source without disturbing saved order/settings.
-        if (!prefs.getBoolean(PREF_SECONDARY_PLAYLIST_SEEDED, false)) {
-            boolean defaultPresent = false;
-            boolean secondaryPresent = false;
-            for (PlaylistSource source : playlistSources) {
-                if (DEFAULT_PLAYLIST_URL.equalsIgnoreCase(source.url)) defaultPresent = true;
-                if (SECONDARY_PLAYLIST_URL.equalsIgnoreCase(source.url)) secondaryPresent = true;
+        try {
+            JSONArray array = new JSONArray(saved);
+            Set<String> seenUrls = new HashSet<>();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (item == null) continue;
+                String name = item.optString("name", "").trim();
+                String url = item.optString("url", "").trim();
+                boolean enabled = item.optBoolean("enabled", true);
+                if (name.isEmpty() || !isHttpPlaylistUrl(url)) continue;
+                if (seenUrls.add(url.toLowerCase(Locale.ROOT))) {
+                    playlistSources.add(new PlaylistSource(name, url, enabled));
+                }
             }
-            if (!defaultPresent) {
-                playlistSources.add(0, new PlaylistSource(
-                        DEFAULT_PLAYLIST_NAME, DEFAULT_PLAYLIST_URL, true));
-            }
-            if (!secondaryPresent) {
-                playlistSources.add(new PlaylistSource(
-                        SECONDARY_PLAYLIST_NAME, SECONDARY_PLAYLIST_URL, true));
-            }
+        } catch (Exception ignored) {
+            playlistSources.clear();
+            playlistSources.add(new PlaylistSource(
+                    DEFAULT_PLAYLIST_NAME, DEFAULT_PLAYLIST_URL, true));
             savePlaylistSettings();
-            prefs.edit().putBoolean(PREF_SECONDARY_PLAYLIST_SEEDED, true).apply();
         }
     }
 
@@ -253,7 +229,7 @@ public class MainActivity extends Activity {
 
         if (sideLayout) {
             buildSidebarLayout();
-            if (SECTION_HOME.equals(selectedSection) && selectedDynamicGroup == null) addHeroBanner();
+            if (SECTION_HOME.equals(selectedSection)) addHeroBanner();
             addSectionHeading();
             addContentArea();
             if (selectedNavigationItem != null) {
@@ -263,7 +239,7 @@ public class MainActivity extends Activity {
             contentColumn = mainContent;
             if (wideLayout) addWideToolbar();
             else addPhoneHeader();
-            if (SECTION_HOME.equals(selectedSection) && selectedDynamicGroup == null) addHeroBanner();
+            if (SECTION_HOME.equals(selectedSection)) addHeroBanner();
             addSearchBar(mainContent);
             if (wideLayout) addWideNavigation();
             else addPhoneNavigation();
@@ -315,7 +291,7 @@ public class MainActivity extends Activity {
             item.setSingleLine(true);
             item.setEllipsize(android.text.TextUtils.TruncateAt.END);
             item.setBackgroundResource(R.drawable.chip_selector);
-            item.setSelected(selectedDynamicGroup == null && section.equals(selectedSection));
+            item.setSelected(section.equals(selectedSection));
             item.setFocusable(true);
             item.setFocusableInTouchMode(false);
             item.setClickable(true);
@@ -332,9 +308,8 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 38 : 36));
             itemParams.bottomMargin = dp(4);
             navigationContainer.addView(item, itemParams);
-            if (selectedDynamicGroup == null && section.equals(selectedSection)) selectedNavigationItem = item;
+            if (section.equals(selectedSection)) selectedNavigationItem = item;
         }
-        addDynamicGroupNavigationItems(true);
 
         TextView manage = actionButton("MIS LISTAS IPTV", "Administrar listas IPTV", this::showPlaylistManager);
         manage.setTextSize(tvMode ? 12 : 11);
@@ -714,7 +689,7 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(tvMode ? 17 : 13), 0, dp(tvMode ? 17 : 13), 0);
             chip.setSingleLine(true);
             chip.setBackgroundResource(R.drawable.chip_selector);
-            chip.setSelected(selectedDynamicGroup == null && section.equals(selectedSection));
+            chip.setSelected(section.equals(selectedSection));
             chip.setFocusable(true);
             chip.setFocusableInTouchMode(false);
             chip.setClickable(true);
@@ -733,10 +708,9 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams.WRAP_CONTENT, dp(tvMode ? 42 : 36));
             chipParams.rightMargin = dp(8);
             navigationContainer.addView(chip, chipParams);
-            if (selectedDynamicGroup == null && section.equals(selectedSection)) selectedNavigationItem = chip;
+            if (section.equals(selectedSection)) selectedNavigationItem = chip;
             chip.setOnClickListener(v -> selectSection(section));
         }
-        addDynamicGroupNavigationItems(false);
 
         if (tvMode) {
             TextView manage = actionButton("M3U", "Administrar listas IPTV", this::showPlaylistManager);
@@ -802,84 +776,14 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(13), 0, dp(13), 0);
             chip.setSingleLine(true);
             chip.setBackgroundResource(R.drawable.chip_selector);
-            chip.setSelected(selectedDynamicGroup == null && section.equals(selectedSection));
+            chip.setSelected(section.equals(selectedSection));
             chip.setFocusable(true);
             chip.setClickable(true);
             LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
             chipParams.rightMargin = dp(7);
             navigationContainer.addView(chip, chipParams);
-            if (selectedDynamicGroup == null && section.equals(selectedSection)) selectedNavigationItem = chip;
             chip.setOnClickListener(v -> selectSection(section));
-        }
-        addDynamicGroupNavigationItems(false);
-    }
-
-    /** Adds only groups actually present in the loaded playlists; no guessed countries/categories. */
-    private void addDynamicGroupNavigationItems(boolean vertical) {
-        if (navigationContainer == null || dynamicGroups.isEmpty()) return;
-
-        TextView label = text(vertical ? "CARPETAS DE TUS LISTAS" : "CARPETAS",
-                tvMode ? 10 : 9, Color.rgb(41, 217, 194), true);
-        if (vertical) {
-            label.setPadding(dp(5), dp(12), 0, dp(5));
-            navigationContainer.addView(label, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        } else {
-            label.setGravity(Gravity.CENTER);
-            label.setPadding(dp(8), 0, dp(8), 0);
-            navigationContainer.addView(label, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
-        }
-
-        for (String group : dynamicGroups) {
-            TextView item = text("▰  " + group, tvMode ? 13 : 11, Color.WHITE, true);
-            item.setSingleLine(true);
-            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            item.setBackgroundResource(R.drawable.chip_selector);
-            item.setSelected(group.equalsIgnoreCase(selectedDynamicGroup == null ? "" : selectedDynamicGroup));
-            item.setFocusable(true);
-            item.setFocusableInTouchMode(false);
-            item.setClickable(true);
-
-            LinearLayout.LayoutParams itemParams;
-            if (vertical) {
-                item.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-                item.setPadding(dp(11), 0, dp(7), 0);
-                itemParams = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(tvMode ? 38 : 36));
-                itemParams.bottomMargin = dp(4);
-                item.setOnKeyListener((v, keyCode, event) -> {
-                    if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
-                            && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        focusChannelGrid();
-                        return true;
-                    }
-                    return false;
-                });
-            } else {
-                item.setGravity(Gravity.CENTER);
-                item.setPadding(dp(tvMode ? 17 : 13), 0, dp(tvMode ? 17 : 13), 0);
-                itemParams = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT, dp(tvMode ? 42 : 34));
-                itemParams.rightMargin = dp(7);
-                item.setOnFocusChangeListener((v, hasFocus) -> {
-                    if (tvMode && hasFocus) expandHeroBanner();
-                });
-                item.setOnKeyListener((v, keyCode, event) -> {
-                    if (tvMode && event.getAction() == KeyEvent.ACTION_DOWN
-                            && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                        focusChannelGrid();
-                        return true;
-                    }
-                    return false;
-                });
-            }
-            navigationContainer.addView(item, itemParams);
-            if (group.equalsIgnoreCase(selectedDynamicGroup == null ? "" : selectedDynamicGroup)) {
-                selectedNavigationItem = item;
-            }
-            item.setOnClickListener(v -> selectDynamicGroup(group));
         }
     }
 
@@ -892,9 +796,7 @@ public class MainActivity extends Activity {
         rowParams.topMargin = dp(1);
         (contentColumn != null ? contentColumn : mainContent).addView(row, rowParams);
 
-        String heading = selectedDynamicGroup != null
-                ? selectedDynamicGroup.toUpperCase(Locale.ROOT)
-                : (SECTION_HOME.equals(selectedSection) ? "CANALES EN VIVO" : selectedSection.toUpperCase(Locale.ROOT));
+        String heading = SECTION_HOME.equals(selectedSection) ? "CANALES EN VIVO" : selectedSection.toUpperCase(Locale.ROOT);
         TextView headingView = text(heading, tvMode ? 21 : 15, Color.WHITE, true);
         headingView.setShadowLayer(dp(6), 0f, 0f, Color.argb(90, 41, 217, 242));
         row.addView(headingView,
@@ -999,18 +901,9 @@ public class MainActivity extends Activity {
     }
 
     private void selectSection(String section) {
-        if (section == null || (selectedDynamicGroup == null && section.equals(selectedSection))) return;
+        if (section == null || section.equals(selectedSection)) return;
         heroCollapsed = false;
-        selectedDynamicGroup = null;
         selectedSection = section;
-        buildInterface();
-        filterChannels();
-    }
-
-    private void selectDynamicGroup(String group) {
-        if (group == null || group.trim().isEmpty() || group.equals(selectedDynamicGroup)) return;
-        heroCollapsed = false;
-        selectedDynamicGroup = group;
         buildInterface();
         filterChannels();
     }
@@ -1022,36 +915,29 @@ public class MainActivity extends Activity {
         for (Channel channel : allChannels) {
             String group = channel.group.toLowerCase(Locale.ROOT);
             String name = channel.name.toLowerCase(Locale.ROOT);
-            if (selectedDynamicGroup != null) {
-                if (!selectedDynamicGroup.equalsIgnoreCase(channel.group.trim())) continue;
-            } else {
-                if (SECTION_FAVORITES.equals(selectedSection) && !favorites.contains(channel.url)) continue;
-                if (SECTION_SPORTS.equals(selectedSection)
-                        && !(group.contains("deporte") || group.contains("sport") || group.contains("espn")
-                        || name.contains("espn") || name.contains("sport") || name.contains("futbol")
-                        || name.contains("fútbol"))) continue;
-                if (SECTION_MOVIES.equals(selectedSection)
-                        && !(group.contains("película") || group.contains("pelicula") || group.contains("movie")
-                        || group.contains("cine") || name.contains("película") || name.contains("movie"))) continue;
-                if (SECTION_SERIES.equals(selectedSection)
-                        && !(group.contains("serie") || group.contains("series") || name.contains("series"))) continue;
-                if (SECTION_KIDS.equals(selectedSection)
-                        && !(group.contains("infantil") || group.contains("kids") || group.contains("cartoon")
-                        || name.contains("kids") || name.contains("cartoon"))) continue;
-                if (SECTION_MUSIC.equals(selectedSection)
-                        && !(group.contains("música") || group.contains("musica") || group.contains("music"))) continue;
-                if (SECTION_LIVE.equals(selectedSection)
-                        && (group.contains("película") || group.contains("pelicula") || group.contains("movie")
-                        || group.contains("serie") || group.contains("infantil") || group.contains("kids"))) continue;
-            }
+            if (SECTION_FAVORITES.equals(selectedSection) && !favorites.contains(channel.url)) continue;
+            if (SECTION_SPORTS.equals(selectedSection)
+                    && !(group.contains("deporte") || group.contains("sport") || group.contains("espn")
+                    || name.contains("espn") || name.contains("sport") || name.contains("futbol")
+                    || name.contains("fútbol"))) continue;
+            if (SECTION_MOVIES.equals(selectedSection)
+                    && !(group.contains("película") || group.contains("pelicula") || group.contains("movie")
+                    || group.contains("cine") || name.contains("película") || name.contains("movie"))) continue;
+            if (SECTION_SERIES.equals(selectedSection)
+                    && !(group.contains("serie") || group.contains("series") || name.contains("series"))) continue;
+            if (SECTION_KIDS.equals(selectedSection)
+                    && !(group.contains("infantil") || group.contains("kids") || group.contains("cartoon")
+                    || name.contains("kids") || name.contains("cartoon"))) continue;
+            if (SECTION_MUSIC.equals(selectedSection)
+                    && !(group.contains("música") || group.contains("musica") || group.contains("music"))) continue;
+            if (SECTION_LIVE.equals(selectedSection)
+                    && (group.contains("película") || group.contains("pelicula") || group.contains("movie")
+                    || group.contains("serie") || group.contains("infantil") || group.contains("kids"))) continue;
             if (!query.isEmpty() && !name.contains(query) && !group.contains(query)
                     && !channel.sourceName.toLowerCase(Locale.ROOT).contains(query)) continue;
             filtered.add(channel);
         }
         adapter.setItems(filtered, favorites);
-        if (selectedDynamicGroup != null && statusText != null && !loading) {
-            statusText.setText(formatCount(filtered.size()));
-        }
         if (tvMode && !filtered.isEmpty() && channelGrid != null) {
             channelGrid.post(() -> {
                 if (channelGrid.getSelectedItemPosition() < 0) channelGrid.setSelection(0);
@@ -1088,7 +974,6 @@ public class MainActivity extends Activity {
         if (activeSources.isEmpty()) {
             loading = false;
             allChannels.clear();
-            if (rebuildDynamicGroups()) buildInterface();
             updateLoadingState();
             filterChannels();
             if (statusText != null) statusText.setText("No hay listas IPTV activas");
@@ -1127,7 +1012,6 @@ public class MainActivity extends Activity {
             allChannels.clear();
             allChannels.addAll(result);
             loading = !finished;
-            if (rebuildDynamicGroups()) buildInterface();
             updateLoadingState();
             filterChannels();
 
@@ -1175,74 +1059,34 @@ public class MainActivity extends Activity {
     private void mergeChannels(Map<String, Channel> unique, List<Channel> channels, String sourceName) {
         for (Channel channel : channels) {
             if (channel.url == null || channel.url.trim().isEmpty()) continue;
-            String playlistGroup = normalizeGroup(channel.group);
-            Channel normalized = new Channel(channel.name, channel.url, playlistGroup,
+            String localizedGroup = localizeGroup(channel.group);
+            Channel normalized = new Channel(channel.name, channel.url, localizedGroup,
                     channel.logo, sourceName);
             unique.putIfAbsent(normalized.url, normalized);
         }
     }
 
-    /** Keeps the playlist's own group-title intact; only repairs whitespace/known UTF-8 mojibake. */
-    private String normalizeGroup(String raw) {
+    private String localizeGroup(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "Otros";
-        String group = raw.replace("EspaÃ±a", "España").replace("Espa\u00c3\u00b1a", "España")
-                .replace("PaÃ­s", "País").replace("paÃ­s", "país").trim();
-        group = group.replaceAll("\\s+", " ");
-        return group.isEmpty() || "-".equals(group) ? "Otros" : group;
-    }
-
-    /** Rebuilds folders from real M3U metadata, preserving source order and suppressing placeholders. */
-    private boolean rebuildDynamicGroups() {
-        Map<String, String> orderedGroups = new LinkedHashMap<>();
-        for (Channel channel : allChannels) {
-            String group = normalizeGroup(channel.group);
-            if (isPlaceholderGroup(group) || isBuiltInSectionGroup(group)) continue;
-            orderedGroups.putIfAbsent(comparableGroup(group), group);
-        }
-
-        List<String> updated = new ArrayList<>(orderedGroups.values());
-        boolean changed = !updated.equals(dynamicGroups);
-        dynamicGroups.clear();
-        dynamicGroups.addAll(updated);
-
-        if (selectedDynamicGroup != null && !containsIgnoreCase(dynamicGroups, selectedDynamicGroup)) {
-            selectedDynamicGroup = null;
-            selectedSection = SECTION_HOME;
-            changed = true;
-        }
-        return changed;
-    }
-
-    private boolean isBuiltInSectionGroup(String group) {
-        String key = comparableGroup(group);
-        for (String section : sections) {
-            if (comparableGroup(section).equals(key)) return true;
-        }
-        return false;
-    }
-
-    private String comparableGroup(String value) {
-        return Normalizer.normalize(value.toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "").trim();
-    }
-
-    private boolean isPlaceholderGroup(String group) {
-        String plain = comparableGroup(group);
-        return plain.isEmpty() || plain.equals("-") || plain.equals("otros") || plain.equals("other")
-                || plain.equals("others") || plain.equals("unknown") || plain.equals("unknown country")
-                || plain.equals("uncategorized") || plain.equals("unclassified") || plain.equals("unidentified")
-                || plain.equals("none") || plain.equals("n/a") || plain.equals("no country")
-                || plain.equals("no country identified") || plain.contains("no identificado")
-                || plain.contains("sin categoria") || plain.contains("sin clasificar")
-                || plain.contains("pais no identificado") || plain.contains("no pais identificado")
-                || plain.contains("country not identified");
-    }
-
-    private boolean containsIgnoreCase(List<String> values, String target) {
-        for (String value : values) {
-            if (value.equalsIgnoreCase(target)) return true;
-        }
-        return false;
+        String group = raw.replace("EspaÃ±a", "España").replace("Espa\u00c3\u00b1a", "España").trim();
+        String lower = group.toLowerCase(Locale.ROOT);
+        if (lower.contains("sport") || lower.contains("deporte") || lower.contains("espn")) return "Deportes";
+        if (lower.contains("pelicul") || lower.contains("movie") || lower.contains("film") || lower.contains("cine")) return "Películas";
+        if (lower.contains("serie")) return "Series";
+        if (lower.contains("infantil") || lower.contains("kids") || lower.contains("cartoon")) return "Infantil";
+        if (lower.contains("music") || lower.contains("música") || lower.contains("musica")) return "Música";
+        if (lower.contains("news") || lower.contains("noticia")) return "Noticias";
+        if (lower.contains("document")) return "Documentales";
+        if (lower.contains("entertainment")) return "Entretenimiento";
+        if (lower.contains("religion")) return "Religión";
+        if (lower.contains("latinamerica") || lower.contains("latinoamerica") || lower.contains("latin america")) return "Latinoamérica";
+        if (lower.equals("latin")) return "Latino";
+        if (lower.contains("europe")) return "Europa";
+        if (lower.contains("spain")) return "España";
+        if (lower.contains("online")) return "Fuentes en línea";
+        if (group.equals("-") || lower.equals("otros")) return "Otros";
+        if (lower.equals("general") || lower.equals("live") || lower.equals("tv")) return "TV en vivo";
+        return group;
     }
 
     private void updateLoadingState() {
